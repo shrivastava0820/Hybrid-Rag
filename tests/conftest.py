@@ -127,6 +127,7 @@ STUBBED_PACKAGES = _install_missing_optional_stubs()
 
 import config  # noqa: E402
 import db  # noqa: E402
+import llm  # noqa: E402
 import main  # noqa: E402
 import rate_limit  # noqa: E402
 import sparse  # noqa: E402
@@ -153,6 +154,11 @@ def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(config, "MAX_UPLOAD_SIZE_BYTES", 1024 * 1024)
     monkeypatch.setattr(config, "MAX_QUESTION_LENGTH", 200)
     monkeypatch.setattr(config, "MAX_TOP_K", 20)
+    monkeypatch.setattr(config, "LLM_PROVIDER", "mock")
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(config, "GEMINI_MODEL", "")
+    monkeypatch.setattr(config, "GEMINI_FALLBACK_MODEL", "")
+    llm.set_provider(None)
 
     db.reset_db_cache()
     db.init_db(db_url)
@@ -163,6 +169,7 @@ def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     yield tmp_path
 
+    llm.set_provider(None)
     db.reset_db_cache()
     rate_limit.reset_rate_limiter()
 

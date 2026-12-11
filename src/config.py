@@ -49,11 +49,19 @@ QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "rag_chunks")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY", "")
 
-# --- Generation LLM (Step 3): Google Gemini API ---
+# --- Generation LLM (Step 3) ---
+# LLM_PROVIDER selects the backend: "gemini" (Google Gemini API) or "mock"
+# (offline canned answers, for tests/local dev). Model names are config only.
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "")
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "")
 GEMINI_BASE_URL = os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
-GEMINI_TIMEOUT_SECONDS = _float_env("GEMINI_TIMEOUT_SECONDS", 60.0)
+GEMINI_CONNECT_TIMEOUT_SECONDS = _float_env("GEMINI_CONNECT_TIMEOUT_SECONDS", 10.0)
+GEMINI_TIMEOUT_SECONDS = _float_env("GEMINI_TIMEOUT_SECONDS", 60.0)  # read timeout
+GEMINI_MAX_RETRIES = _int_env("GEMINI_MAX_RETRIES", 3)
+GEMINI_BACKOFF_BASE_SECONDS = _float_env("GEMINI_BACKOFF_BASE_SECONDS", 0.5)
+GEMINI_BACKOFF_MAX_SECONDS = _float_env("GEMINI_BACKOFF_MAX_SECONDS", 8.0)
 
 # --- Shared chunk store (Step 1) ---
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"

@@ -109,7 +109,7 @@ Evaluated on test query benchmarks to measure retrieval hit-rate:
 #### Prerequisites
 - Python 3.10+
 - Running instance of Qdrant (e.g. `docker run -p 6333:6333 qdrant/qdrant`)
-- A Google Gemini API key (`GEMINI_API_KEY`) for answer generation
+- A Google Gemini API key (`GEMINI_API_KEY`) and model id (`GEMINI_MODEL`) for answer generation
 
 #### 1. Backend Setup
 ```bash
@@ -144,7 +144,9 @@ python src/auth.py create --owner alice            # prints the raw key once
 python src/auth.py revoke --id 1
 ```
 
-Responses: `401` missing/invalid key, `403` inactive key or missing scope, `429` per-key rate limit exceeded (with `Retry-After`).
+Responses: `401` missing/invalid key, `403` inactive key or missing scope, `429` per-key rate limit exceeded (with `Retry-After`), `503` the LLM provider is unavailable (friendly message, `Retry-After`).
+
+Answers are grounded: the model is told to answer only from the retrieved chunks, cite chunk ids in square brackets (e.g. `[alice:guide.pdf_12_0]`), and reply `not found in the documents` when the chunks don't support an answer.
 
 ### `POST /ingest`
 Uploads and processes a PDF file into chunks, populating both Qdrant and the BM25 index.
@@ -187,6 +189,29 @@ Queries the system using either vector-only or hybrid mode.
   }
   ```
 
+### `POST /ask/stream` (Server-Sent Events)
+Same request body and auth as `/ask`; the answer is streamed as `text/event-stream`:
+
+```text
+event: sources
+data: {"sources": [...], "retrieval_mode": "hybrid"}
+
+event: token
+data: {"text": "Git stores snapshots "}
+
+event: token
+data: {"text": "[alice:guide.pdf_12_0]."}
+
+event: done
+data: {}
+```
+
+If Gemini is unavailable before streaming starts, the endpoint returns a normal `503`. If it fails mid-stream, an `event: error` with a friendly `message` replaces `done`.
+
+```bash
+curl -N -X POST http://localhost:8000/ask/stream   -H "X-API-Key: $HRAG_API_KEY" -H "Content-Type: application/json"   -d '{"question": "What is a git branch?", "mode": "hybrid"}'
+```
+
 ---
 
 ## ⚙️ Configuration Settings
@@ -196,8 +221,12 @@ Key parameters can be configured via environment variables or `.env`:
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `QDRANT_URL` | `http://localhost:6333` | Connection URL for vector store |
-| `GEMINI_API_KEY` | *(none, required for answers)* | Google Gemini API key |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model used for text generation |
+| `LLM_PROVIDER` | `gemini` | `gemini` or `mock` (offline canned answers; tests/dev only) |
+| `GEMINI_API_KEY` | *(none, required)* | Google Gemini API key (sent only in the `x-goog-api-key` header) |
+| `GEMINI_MODEL` | *(none, required)* | Gemini model id used for generation |
+| `GEMINI_FALLBACK_MODEL` | *(empty)* | Model used automatically on quota / rate-limit errors |
+| `GEMINI_CONNECT_TIMEOUT_SECONDS` / `GEMINI_TIMEOUT_SECONDS` | `10` / `60` | Connect / read timeouts |
+| `GEMINI_MAX_RETRIES` | `3` | Retries on 429/5xx/network errors, exponential backoff |
 | `API_KEY_HASH_SECRET` | *(none, required)* | HMAC secret for hashing API keys (>= 32 chars in production) |
 | `DATABASE_URL` | `sqlite:///data/auth.db` | Database holding hashed API keys |
 | `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | `60` / `60` | Per-key request limit |
@@ -218,6 +247,9 @@ To run the retrieval benchmark across both vector and hybrid modes:
 ```bash
 HRAG_API_KEY=<your key> python eval/run_eval.py --mode hybrid
 ```
+
+The eval only scores retrieval. To run it without spending Gemini quota (or while Gemini is down, which makes `/ask` return 503), start the backend with `LLM_PROVIDER=mock`.
+
 Results will be output to `eval/eval_results.json` and summarized in `eval/eval_results.md`.
 
 ---

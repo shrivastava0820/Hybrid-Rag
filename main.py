@@ -18,7 +18,11 @@ from typing import Literal
 # imported as a dependency of another src module.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from collections.abc import Iterator
+import json
+
+from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, field_validator
 from pypdf.errors import PdfReadError
 
@@ -27,11 +31,16 @@ from auth import require_scope
 from db import ApiKey, init_db
 import generation
 import ingest_pipeline
+import llm
 import retrieval
 from config import DEFAULT_TOP_K
 
 
 logger = logging.getLogger("rag")
+
+LLM_UNAVAILABLE_MESSAGE = (
+    "The answer service is temporarily unavailable. Please try again in a few moments."
+)
 
 
 def validate_secrets() -> None:
@@ -46,8 +55,29 @@ def validate_secrets() -> None:
             raise RuntimeError(
                 f"API_KEY_HASH_SECRET must be at least {config.MIN_SECRET_LENGTH} characters in production"
             )
-    if not config.GEMINI_API_KEY:
-        logger.warning("GEMINI_API_KEY is not set; /ask will return sources without a generated answer")
+    validate_llm_config()
+
+
+def validate_llm_config() -> None:
+    """Check LLM provider settings. Hard failure in production, warning elsewhere."""
+    provider = config.LLM_PROVIDER.strip().lower()
+    if provider not in {"gemini", "mock"}:
+        raise RuntimeError(f"LLM_PROVIDER must be 'gemini' or 'mock', got {provider!r}")
+
+    problems: list[str] = []
+    if provider == "mock" and config.APP_ENV == "production":
+        problems.append("LLM_PROVIDER=mock is not allowed in production")
+    if provider == "gemini":
+        if not config.GEMINI_API_KEY:
+            problems.append("GEMINI_API_KEY is not set")
+        if not config.GEMINI_MODEL:
+            problems.append("GEMINI_MODEL is not set")
+    if not problems:
+        return
+    if config.APP_ENV == "production":
+        raise RuntimeError("; ".join(problems))
+    for problem in problems:
+        logger.warning("%s; /ask will return 503 until this is fixed", problem)
 
 
 @asynccontextmanager
@@ -164,37 +194,99 @@ async def ingest(
     return IngestResponse(**summary)
 
 
-@app.post("/ask", response_model=AskResponse)
+def _retrieve(request: AskRequest, owner_id: str) -> list[dict]:
+    if request.mode == "vector":
+        return retrieval.retrieve_vector(request.question, top_k=request.top_k, owner_id=owner_id)
+    return retrieval.retrieve_hybrid(request.question, top_k=request.top_k, owner_id=owner_id)
+
+
+def _llm_unavailable(exc: Exception) -> HTTPException:
+    # Provider error messages are written to never contain the API key, but
+    # only the exception *type* and our own message reach the log, and only a
+    # generic message reaches the client.
+    logger.warning("LLM unavailable: %s", exc)
+    return HTTPException(
+        status_code=503,
+        detail=LLM_UNAVAILABLE_MESSAGE,
+        headers={"Retry-After": "30"},
+    )
+
+
+@app.post(
+    "/ask",
+    response_model=AskResponse,
+    responses={503: {"description": "LLM provider unavailable"}},
+)
 def ask(
     request: AskRequest,
     api_key: ApiKey = Depends(require_scope("ask")),
 ) -> AskResponse:
-    if request.mode == "vector":
-        chunks = retrieval.retrieve_vector(
-            request.question,
-            top_k=request.top_k,
-            owner_id=api_key.owner_id,
-        )
-    else:
-        chunks = retrieval.retrieve_hybrid(
-            request.question,
-            top_k=request.top_k,
-            owner_id=api_key.owner_id,
-        )
+    chunks = _retrieve(request, api_key.owner_id)
 
     try:
         answer = generation.generate_answer(request.question, chunks)
-    except generation.GenerationError as exc:
-        # Retrieval already succeeded at this point, so we still return the
-        # sources that would have grounded an answer (needed by the eval
-        # script's hit-rate check, and useful for debugging) rather than
-        # failing the whole request over a generation-side outage. The
-        # exception detail is logged server-side, not returned to clients.
-        logger.warning("Generation failed: %s", exc)
-        answer = "[generation unavailable]"
+    except llm.LLMUnavailableError as exc:
+        raise _llm_unavailable(exc) from None
 
     return AskResponse(
         answer=answer,
         sources=[SourceChunk(**chunk) for chunk in chunks],
         retrieval_mode=request.mode,
     )
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.post(
+    "/ask/stream",
+    responses={
+        200: {"content": {"text/event-stream": {}}, "description": "SSE stream: sources, token*, done | error"},
+        503: {"description": "LLM provider unavailable"},
+    },
+)
+def ask_stream(
+    request: AskRequest,
+    response: Response,
+    api_key: ApiKey = Depends(require_scope("ask")),
+) -> StreamingResponse:
+    """Stream the answer as Server-Sent Events.
+
+    Events, in order:
+      event: sources  data: {"sources": [...], "retrieval_mode": "..."}
+      event: token    data: {"text": "..."}          (repeated)
+      event: done     data: {}
+    If the provider fails mid-stream, an `event: error` with a friendly
+    message replaces `done`. If it fails before streaming starts, the
+    endpoint returns a normal HTTP 503 instead of a stream.
+    """
+    chunks = _retrieve(request, api_key.owner_id)
+    sources = [SourceChunk(**chunk).model_dump() for chunk in chunks]
+
+    try:
+        fragments = generation.stream_answer(request.question, chunks)
+        # Pull the first fragment before committing to a 200 response, so
+        # an unavailable provider still yields a proper 503.
+        first = next(fragments, None)
+    except llm.LLMUnavailableError as exc:
+        raise _llm_unavailable(exc) from None
+
+    def event_stream() -> Iterator[str]:
+        yield _sse("sources", {"sources": sources, "retrieval_mode": request.mode})
+        try:
+            if first is not None:
+                yield _sse("token", {"text": first})
+            for fragment in fragments:
+                yield _sse("token", {"text": fragment})
+        except llm.LLMUnavailableError as exc:
+            logger.warning("LLM stream failed: %s", exc)
+            yield _sse("error", {"message": LLM_UNAVAILABLE_MESSAGE})
+            return
+        yield _sse("done", {})
+
+    # Returning a Response directly skips FastAPI's merge of dependency-set
+    # headers, so carry the rate-limit headers over explicitly.
+    headers = {k: v for k, v in response.headers.items() if k.lower().startswith("x-ratelimit-")}
+    headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers=headers)
