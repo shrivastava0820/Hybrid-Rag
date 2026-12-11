@@ -42,18 +42,33 @@ def build_prompt(question: str, chunks: list[dict]) -> str:
     )
 
 
-def generate_answer(question: str, chunks: list[dict], provider: llm.LLMProvider | None = None) -> str:
-    """Return the full answer. Raises llm.LLMUnavailableError on provider failure."""
+def generate_answer(
+    question: str,
+    chunks: list[dict],
+    provider: llm.LLMProvider | None = None,
+    on_request: llm.RequestHook | None = None,
+) -> str:
+    """Return the full answer.
+
+    Raises llm.LLMUnavailableError on provider failure, or
+    llm.LLMRateLimitedError if `on_request` (the call budget) refuses.
+    """
     if not chunks:
-        # Nothing to ground on: answer deterministically without an LLM call.
+        # Nothing to ground on: answer deterministically without an LLM call
+        # (and without spending LLM quota).
         return NOT_FOUND_MESSAGE
     provider = provider or llm.get_provider()
-    return provider.generate(build_prompt(question, chunks))
+    return provider.generate(build_prompt(question, chunks), on_request=on_request)
 
 
-def stream_answer(question: str, chunks: list[dict], provider: llm.LLMProvider | None = None) -> Iterator[str]:
-    """Return an iterator of answer fragments. Connection failures raise immediately."""
+def stream_answer(
+    question: str,
+    chunks: list[dict],
+    provider: llm.LLMProvider | None = None,
+    on_request: llm.RequestHook | None = None,
+) -> Iterator[str]:
+    """Return an iterator of answer fragments. Connection/budget failures raise immediately."""
     if not chunks:
         return iter([NOT_FOUND_MESSAGE])
     provider = provider or llm.get_provider()
-    return provider.stream(build_prompt(question, chunks))
+    return provider.stream(build_prompt(question, chunks), on_request=on_request)

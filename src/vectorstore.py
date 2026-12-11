@@ -71,6 +71,23 @@ def upsert_chunks(
     client.upsert(collection_name=collection, points=points)
 
 
+def delete_chunks(
+    chunk_ids: list[str],
+    client: QdrantClient | None = None,
+    collection: str = QDRANT_COLLECTION,
+) -> None:
+    """Delete the points for these chunk_ids (e.g. chunks dropped by a re-ingest)."""
+    if not chunk_ids:
+        return
+    client = client or get_client()
+    if not client.collection_exists(collection):
+        return
+    client.delete(
+        collection_name=collection,
+        points_selector=qmodels.PointIdsList(points=[_point_id(cid) for cid in chunk_ids]),
+    )
+
+
 def search(
     query_embedding,
     top_k: int,

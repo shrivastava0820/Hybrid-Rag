@@ -63,15 +63,19 @@ GEMINI_MAX_RETRIES = _int_env("GEMINI_MAX_RETRIES", 3)
 GEMINI_BACKOFF_BASE_SECONDS = _float_env("GEMINI_BACKOFF_BASE_SECONDS", 0.5)
 GEMINI_BACKOFF_MAX_SECONDS = _float_env("GEMINI_BACKOFF_MAX_SECONDS", 8.0)
 
-# --- Shared chunk store (Step 1) ---
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-PROCESSED_DIR = DATA_DIR / "processed"
-CHUNKS_PATH = PROCESSED_DIR / "chunks.json"
+# --- Uploaded PDFs (chunks themselves live in the database) ---
+DATA_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).resolve().parent.parent / "data")))
 
 # --- Auth & Database ---
-DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{(DATA_DIR / 'auth.db').as_posix()}")
+# Postgres in docker-compose / production, e.g.
+#   postgresql+psycopg://rag:<password>@postgres:5432/rag
+# Defaults to a local SQLite file for quick local dev.
+DATABASE_URL = os.getenv("DATABASE_URL") or f"sqlite:///{(DATA_DIR / 'rag.db').as_posix()}"
+# Run `alembic upgrade head` on app startup. Disable when migrations run as a
+# separate deploy step (e.g. several workers/containers starting at once).
+DB_AUTO_MIGRATE = os.getenv("DB_AUTO_MIGRATE", "true").strip().lower() == "true"
 API_KEY_HASH_SECRET = os.getenv("API_KEY_HASH_SECRET", "")
-# Placeholder values shipped in docs/.env.example; refused at startup in production.
+# Placeholder values shipped in .env.example; refused at startup in production.
 KNOWN_PLACEHOLDER_SECRETS = frozenset(
     {
         "change-me-to-a-random-32-byte-secret",
@@ -84,6 +88,11 @@ MIN_SECRET_LENGTH = 32
 RATE_LIMIT_REQUESTS = _int_env("RATE_LIMIT_REQUESTS", 60)
 RATE_LIMIT_WINDOW_SECONDS = _int_env("RATE_LIMIT_WINDOW_SECONDS", 60)
 REDIS_URL = os.getenv("REDIS_URL", "")
+# Caps on outbound LLM (Gemini) calls per rolling minute; 0 disables a cap.
+# Every HTTP attempt counts (retries + fallback included), so set the global
+# cap at or below your Gemini quota's requests-per-minute.
+LLM_GLOBAL_MAX_CALLS_PER_MINUTE = _int_env("LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 10)
+LLM_PER_KEY_MAX_CALLS_PER_MINUTE = _int_env("LLM_PER_KEY_MAX_CALLS_PER_MINUTE", 5)
 
 # --- Input Validation ---
 MAX_UPLOAD_SIZE_BYTES = _int_env("MAX_UPLOAD_SIZE_BYTES", 20 * 1024 * 1024)

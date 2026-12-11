@@ -40,18 +40,36 @@ class LLMUnavailableError(LLMError):
     """The provider could not produce an answer (outage, quota, misconfig, timeout)."""
 
 
+class LLMRateLimitedError(LLMError):
+    """Our own LLM call budget (per-key or global) is exhausted; no request was sent."""
+
+    def __init__(self, message: str, retry_after: int, scope: str) -> None:
+        super().__init__(message)
+        self.retry_after = max(1, int(retry_after))
+        self.scope = scope  # "key" or "global"
+
+
+# Called before every outbound LLM request; raises LLMRateLimitedError to refuse it.
+RequestHook = Callable[[], None]
+
+
 class LLMProvider(ABC):
     """Text-generation backend used by generation.py."""
 
     name: str = "base"
 
     @abstractmethod
-    def generate(self, prompt: str) -> str:
-        """Return the full answer text, or raise LLMUnavailableError."""
+    def generate(self, prompt: str, on_request: RequestHook | None = None) -> str:
+        """Return the full answer text.
+
+        `on_request` is invoked before every outbound request (including
+        retries); it may raise LLMRateLimitedError. Raises
+        LLMUnavailableError if no answer can be produced.
+        """
 
     @abstractmethod
-    def stream(self, prompt: str) -> Iterator[str]:
-        """Yield answer text fragments, or raise LLMUnavailableError."""
+    def stream(self, prompt: str, on_request: RequestHook | None = None) -> Iterator[str]:
+        """Yield answer text fragments. Same `on_request` / error contract as generate()."""
 
 
 class MockProvider(LLMProvider):
@@ -72,14 +90,18 @@ class MockProvider(LLMProvider):
         self.fail_after = fail_after  # stream: raise after this many fragments
         self.prompts: list[str] = []
 
-    def generate(self, prompt: str) -> str:
+    def generate(self, prompt: str, on_request: RequestHook | None = None) -> str:
         self.prompts.append(prompt)
+        if on_request is not None:
+            on_request()
         if self.fail:
             raise LLMUnavailableError("mock provider configured to fail")
         return self.answer
 
-    def stream(self, prompt: str) -> Iterator[str]:
+    def stream(self, prompt: str, on_request: RequestHook | None = None) -> Iterator[str]:
         self.prompts.append(prompt)
+        if on_request is not None:
+            on_request()
         if self.fail:
             raise LLMUnavailableError("mock provider configured to fail")
         fragments = self.chunks if self.chunks is not None else self.answer.split(" ")
@@ -139,8 +161,8 @@ class GeminiProvider(LLMProvider):
 
     # --- public API -------------------------------------------------------
 
-    def generate(self, prompt: str) -> str:
-        response = self._with_fallback(prompt, stream=False)
+    def generate(self, prompt: str, on_request: RequestHook | None = None) -> str:
+        response = self._with_fallback(prompt, stream=False, on_request=on_request)
         try:
             data = response.json()
         except ValueError as exc:
@@ -150,20 +172,20 @@ class GeminiProvider(LLMProvider):
             raise LLMUnavailableError(self._empty_reason(data))
         return text.strip()
 
-    def stream(self, prompt: str) -> Iterator[str]:
+    def stream(self, prompt: str, on_request: RequestHook | None = None) -> Iterator[str]:
         # Connect (with retries/fallback) eagerly so connection-time failures
         # raise here, before the caller has started an HTTP response.
-        response = self._with_fallback(prompt, stream=True)
+        response = self._with_fallback(prompt, stream=True, on_request=on_request)
         return self._iter_sse(response)
 
     # --- internals ----------------------------------------------------------
 
-    def _with_fallback(self, prompt: str, stream: bool):
+    def _with_fallback(self, prompt: str, stream: bool, on_request: RequestHook | None = None):
         models = [self.model] + ([self.fallback_model] if self.fallback_model and self.fallback_model != self.model else [])
         last: _HttpFailure | None = None
         for index, model in enumerate(models):
             try:
-                return self._request_with_retries(model, prompt, stream)
+                return self._request_with_retries(model, prompt, stream, on_request)
             except _HttpFailure as failure:
                 last = failure
                 has_next = index + 1 < len(models)
@@ -173,7 +195,7 @@ class GeminiProvider(LLMProvider):
                 break
         raise LLMUnavailableError(f"Gemini unavailable (status={last.status if last else None})")
 
-    def _request_with_retries(self, model: str, prompt: str, stream: bool):
+    def _request_with_retries(self, model: str, prompt: str, stream: bool, on_request: RequestHook | None = None):
         action = "streamGenerateContent?alt=sse" if stream else "generateContent"
         url = f"{self.base_url}/models/{model}:{action}"
         body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
@@ -181,6 +203,8 @@ class GeminiProvider(LLMProvider):
 
         attempt = 0
         while True:
+            if on_request is not None:
+                on_request()  # may raise LLMRateLimitedError: nothing is sent
             try:
                 response = self._http.post(url, headers=headers, json=body, timeout=self.timeout, stream=stream)
             except (requests.Timeout, requests.ConnectionError) as exc:

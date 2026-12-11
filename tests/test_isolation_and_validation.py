@@ -139,7 +139,7 @@ def test_ask_forwards_authenticated_owner_id_to_retrieval(client, make_key, monk
 
     monkeypatch.setattr(retrieval, "retrieve_vector", fake_vector)
     monkeypatch.setattr(retrieval, "retrieve_hybrid", fake_hybrid)
-    monkeypatch.setattr(generation, "generate_answer", lambda q, c: "answer")
+    monkeypatch.setattr(generation, "generate_answer", lambda q, c, **_kwargs: "answer")
 
     r1 = client.post(
         "/ask",

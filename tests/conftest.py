@@ -1,11 +1,26 @@
-"""Pytest configuration and fixtures for the Hybrid RAG service."""
+"""Pytest configuration and fixtures for the Hybrid RAG service.
 
-from dataclasses import dataclass
+Real dependencies are used wherever they are cheap: tiktoken (chunking),
+rank_bm25 (sparse), qdrant-client in local in-memory mode (a real Qdrant
+engine, no server), SQLAlchemy + Alembic migrations on SQLite.
+
+Only the heavy ML models are replaced, by deterministic fakes, so the suite
+never downloads model weights:
+- FakeEmbedder (stands in for the BGE bi-encoder): hashed bag-of-words
+- FakeReranker (stands in for the BGE cross-encoder): query/text token overlap
+
+No test talks to Gemini: LLM_PROVIDER is forced to "mock" and every
+GeminiProvider in tests is built with a fake HTTP transport.
+"""
+
+import hashlib
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import types
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -15,142 +30,94 @@ for path in (str(REPO_ROOT), str(SRC_DIR)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
+# sentence-transformers pulls in torch (~GBs). When it is not installed, give
+# embeddings.py / reranker.py an importable placeholder; the fixtures below
+# swap in the fake models either way, so the real package is never used.
+if importlib.util.find_spec("sentence_transformers") is None:
+    _st = types.ModuleType("sentence_transformers")
 
-def _install_missing_optional_stubs() -> list[str]:
-    """Install lightweight stubs only for packages absent in the test environment."""
-    stubbed: list[str] = []
+    class _NotAvailable:
+        def __init__(self, *_args, **_kwargs) -> None:
+            raise RuntimeError("sentence-transformers is not installed; tests must use the fake models")
 
-    if importlib.util.find_spec("tiktoken") is None:
-        tiktoken_mod = types.ModuleType("tiktoken")
+    _st.SentenceTransformer = _NotAvailable
+    _st.CrossEncoder = _NotAvailable
+    sys.modules["sentence_transformers"] = _st
 
-        class _SimpleEncoding:
-            def encode(self, text: str) -> list[bytes]:
-                return [w.encode("utf-8") for w in text.split(" ")] if text else []
-
-            def decode(self, tokens: list[bytes]) -> str:
-                return " ".join(t.decode("utf-8") for t in tokens)
-
-        tiktoken_mod.get_encoding = lambda _name: _SimpleEncoding()
-        sys.modules["tiktoken"] = tiktoken_mod
-        stubbed.append("tiktoken")
-
-    if importlib.util.find_spec("sentence_transformers") is None:
-        st_mod = types.ModuleType("sentence_transformers")
-
-        class _StubModel:
-            def __init__(self, *_args, **_kwargs) -> None:
-                pass
-
-            def encode(self, texts, **_kwargs):
-                if isinstance(texts, str):
-                    return [0.1, 0.2, 0.3]
-                return [[0.1, 0.2, 0.3] for _ in texts]
-
-            def predict(self, pairs):
-                return [0.5 for _ in pairs]
-
-        st_mod.SentenceTransformer = _StubModel
-        st_mod.CrossEncoder = _StubModel
-        sys.modules["sentence_transformers"] = st_mod
-        stubbed.append("sentence_transformers")
-
-    if importlib.util.find_spec("rank_bm25") is None:
-        bm25_mod = types.ModuleType("rank_bm25")
-
-        class _StubBM25Okapi:
-            def __init__(self, corpus: list[list[str]]) -> None:
-                self._corpus = corpus
-
-            def get_scores(self, query_tokens: list[str]) -> list[float]:
-                qset = set(query_tokens)
-                return [float(sum(1 for tok in doc if tok in qset)) for doc in self._corpus]
-
-        bm25_mod.BM25Okapi = _StubBM25Okapi
-        sys.modules["rank_bm25"] = bm25_mod
-        stubbed.append("rank_bm25")
-
-    if importlib.util.find_spec("qdrant_client") is None:
-        qc_mod = types.ModuleType("qdrant_client")
-        qc_http = types.ModuleType("qdrant_client.http")
-        qc_models = types.ModuleType("qdrant_client.http.models")
-
-        @dataclass
-        class _PointStruct:
-            id: str
-            vector: list[float]
-            payload: dict
-
-        @dataclass
-        class _VectorParams:
-            size: int
-            distance: str
-
-        class _Distance:
-            COSINE = "Cosine"
-
-        @dataclass
-        class _MatchValue:
-            value: object
-
-        @dataclass
-        class _FieldCondition:
-            key: str
-            match: _MatchValue
-
-        @dataclass
-        class _Filter:
-            must: list
-
-        class _QdrantClient:
-            def __init__(self, *args, **kwargs) -> None:
-                pass
-
-        qc_models.PointStruct = _PointStruct
-        qc_models.VectorParams = _VectorParams
-        qc_models.Distance = _Distance
-        qc_models.MatchValue = _MatchValue
-        qc_models.FieldCondition = _FieldCondition
-        qc_models.Filter = _Filter
-        qc_http.models = qc_models
-        qc_mod.QdrantClient = _QdrantClient
-        qc_mod.http = qc_http
-
-        sys.modules["qdrant_client"] = qc_mod
-        sys.modules["qdrant_client.http"] = qc_http
-        sys.modules["qdrant_client.http.models"] = qc_models
-        stubbed.append("qdrant_client")
-
-    return stubbed
-
-
-STUBBED_PACKAGES = _install_missing_optional_stubs()
+from qdrant_client import QdrantClient  # noqa: E402
 
 import config  # noqa: E402
 import db  # noqa: E402
+import embeddings  # noqa: E402
+import index_sync  # noqa: E402
 import llm  # noqa: E402
 import main  # noqa: E402
 import rate_limit  # noqa: E402
+import reranker  # noqa: E402
+import retrieval  # noqa: E402
 import sparse  # noqa: E402
+import vectorstore  # noqa: E402
 from auth import create_api_key  # noqa: E402
+
+FAKE_DIM = 64
+_TOKEN = re.compile(r"[a-z0-9]+")
+
+
+def _tokens(text: str) -> list[str]:
+    return _TOKEN.findall(text.lower())
+
+
+class FakeEmbedder:
+    """Deterministic hashed bag-of-words embedder (L2-normalised), same API as SentenceTransformer."""
+
+    def encode(self, texts, batch_size=32, show_progress_bar=False, convert_to_numpy=True, **_kwargs):
+        single = isinstance(texts, str)
+        batch = [texts] if single else list(texts)
+        vectors = np.zeros((len(batch), FAKE_DIM), dtype=np.float32)
+        for row, text in enumerate(batch):
+            for token in _tokens(text):
+                bucket = int(hashlib.md5(token.encode()).hexdigest(), 16) % FAKE_DIM
+                vectors[row, bucket] += 1.0
+            norm = np.linalg.norm(vectors[row])
+            if norm:
+                vectors[row] /= norm
+        return vectors[0] if single else vectors
+
+
+class FakeReranker:
+    """Deterministic cross-encoder stand-in: fraction of query tokens present in the text."""
+
+    def predict(self, pairs):
+        scores = []
+        for query, text in pairs:
+            q, t = set(_tokens(query)), set(_tokens(text))
+            scores.append(len(q & t) / len(q) if q else 0.0)
+        return np.array(scores, dtype=np.float32)
 
 
 @pytest.fixture()
-def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Isolate database, chunk store, data directory, and rate limiter per test."""
+def qdrant() -> QdrantClient:
+    client = QdrantClient(location=":memory:")
+    yield client
+    client.close()
+
+
+@pytest.fixture()
+def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qdrant: QdrantClient):
+    """Isolate database, data dir, Qdrant, models, LLM provider and limiters per test."""
     data_dir = tmp_path / "data"
-    processed_dir = data_dir / "processed"
-    chunks_path = processed_dir / "chunks.json"
-    db_url = f"sqlite:///{(tmp_path / 'auth.db').as_posix()}"
+    db_url = f"sqlite:///{(tmp_path / 'rag.db').as_posix()}"
 
     monkeypatch.setattr(config, "APP_ENV", "test")
     monkeypatch.setattr(config, "DATA_DIR", data_dir)
-    monkeypatch.setattr(config, "PROCESSED_DIR", processed_dir)
-    monkeypatch.setattr(config, "CHUNKS_PATH", chunks_path)
     monkeypatch.setattr(config, "DATABASE_URL", db_url)
+    monkeypatch.setattr(config, "DB_AUTO_MIGRATE", True)
     monkeypatch.setattr(config, "API_KEY_HASH_SECRET", "unit-test-hmac-secret-key-0123456789")
     monkeypatch.setattr(config, "RATE_LIMIT_REQUESTS", 5)
     monkeypatch.setattr(config, "RATE_LIMIT_WINDOW_SECONDS", 60)
     monkeypatch.setattr(config, "REDIS_URL", "")
+    monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 100)
+    monkeypatch.setattr(config, "LLM_PER_KEY_MAX_CALLS_PER_MINUTE", 100)
     monkeypatch.setattr(config, "MAX_UPLOAD_SIZE_BYTES", 1024 * 1024)
     monkeypatch.setattr(config, "MAX_QUESTION_LENGTH", 200)
     monkeypatch.setattr(config, "MAX_TOP_K", 20)
@@ -160,9 +127,21 @@ def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(config, "GEMINI_FALLBACK_MODEL", "")
     llm.set_provider(None)
 
+    # Real (in-memory) Qdrant with the fake embedder's dimension.
+    monkeypatch.setattr(vectorstore, "EMBEDDING_DIM", FAKE_DIM)
+    monkeypatch.setattr(vectorstore, "get_client", lambda: qdrant)
+
+    # Fake models everywhere a real one could be loaded.
+    embedder = FakeEmbedder()
+    monkeypatch.setattr(embeddings, "load_embedding_model", lambda: embedder)
+    monkeypatch.setattr(retrieval, "load_embedding_model", lambda: embedder)
+    monkeypatch.setattr(retrieval, "_model", None)
+    monkeypatch.setattr(reranker, "_model", FakeReranker())
+
     db.reset_db_cache()
     db.init_db(db_url)
     rate_limit.reset_rate_limiter()
+    index_sync.reset()
     sparse._bm25 = None
     sparse._chunk_ids = []
     sparse._chunk_lookup = {}
@@ -172,6 +151,7 @@ def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     llm.set_provider(None)
     db.reset_db_cache()
     rate_limit.reset_rate_limiter()
+    index_sync.reset()
 
 
 @pytest.fixture()
@@ -201,4 +181,3 @@ def make_key(app_env):
             )
 
     return _make_key
-

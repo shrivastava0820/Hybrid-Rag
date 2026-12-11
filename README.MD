@@ -91,13 +91,20 @@ Evaluated on test query benchmarks to measure retrieval hit-rate:
    ```bash
    cp .env.example .env
    ```
+   Then set at least `API_KEY_HASH_SECRET`, `POSTGRES_PASSWORD`, `GEMINI_API_KEY` and `GEMINI_MODEL`.
 
-3. **Start the containers**:
+3. **Start the containers** (Postgres, Qdrant, API, frontend):
    ```bash
-   docker-compose up --build
+   docker compose up --build
+   ```
+   The API runs `alembic upgrade head` on startup and rebuilds the BM25 index from Postgres.
+
+4. **Create an API key** (printed once):
+   ```bash
+   docker compose exec app python src/auth.py create --owner alice
    ```
 
-4. **Access the services**:
+5. **Access the services**:
    - **Frontend UI**: [http://localhost:5000](http://localhost:5000)
    - **FastAPI API Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
    - **Qdrant Dashboard**: [http://localhost:6333/dashboard](http://localhost:6333/dashboard)
@@ -144,7 +151,7 @@ python src/auth.py create --owner alice            # prints the raw key once
 python src/auth.py revoke --id 1
 ```
 
-Responses: `401` missing/invalid key, `403` inactive key or missing scope, `429` per-key rate limit exceeded (with `Retry-After`), `503` the LLM provider is unavailable (friendly message, `Retry-After`).
+Responses: `401` missing/invalid key, `403` inactive key or missing scope, `429` per-key request limit, or per-key / global LLM-call cap, exceeded (with `Retry-After`), `503` the LLM provider is unavailable (friendly message, `Retry-After`).
 
 Answers are grounded: the model is told to answer only from the retrieved chunks, cite chunk ids in square brackets (e.g. `[alice:guide.pdf_12_0]`), and reply `not found in the documents` when the chunks don't support an answer.
 
@@ -228,15 +235,36 @@ Key parameters can be configured via environment variables or `.env`:
 | `GEMINI_CONNECT_TIMEOUT_SECONDS` / `GEMINI_TIMEOUT_SECONDS` | `10` / `60` | Connect / read timeouts |
 | `GEMINI_MAX_RETRIES` | `3` | Retries on 429/5xx/network errors, exponential backoff |
 | `API_KEY_HASH_SECRET` | *(none, required)* | HMAC secret for hashing API keys (>= 32 chars in production) |
-| `DATABASE_URL` | `sqlite:///data/auth.db` | Database holding hashed API keys |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `rag` / *(required)* / `rag` | Postgres credentials (compose builds `DATABASE_URL` from these) |
+| `DATABASE_URL` | SQLite `data/rag.db` outside compose | Documents, chunks, API keys, chat logs (`postgresql+psycopg://...`) |
+| `DB_AUTO_MIGRATE` | `true` | Run `alembic upgrade head` on startup |
 | `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | `60` / `60` | Per-key request limit |
 | `REDIS_URL` | *(empty)* | Optional: share rate-limit state across workers |
+| `LLM_GLOBAL_MAX_CALLS_PER_MINUTE` / `LLM_PER_KEY_MAX_CALLS_PER_MINUTE` | `10` / `5` | Caps on outbound Gemini calls (retries included) so one user can't exhaust the shared quota; `0` disables |
 | `MAX_UPLOAD_SIZE_BYTES` / `MAX_QUESTION_LENGTH` / `MAX_TOP_K` | `20971520` / `1000` / `20` | Input validation limits |
 | `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | Dense embedding model |
 | `CHUNK_SIZE_TOKENS` | `400` | Token length per document chunk |
 | `CHUNK_OVERLAP_TOKENS` | `50` | Overlap length between chunks |
 | `RRF_K` | `60` | Constant $k$ for Reciprocal Rank Fusion |
 | `FUSION_CANDIDATE_POOL` | `30` | Top candidates selected before reranking |
+
+---
+
+## ✅ Tests
+
+```bash
+python -m venv .venv && .venv/Scripts/activate      # Windows; use bin/activate elsewhere
+pip install -r requirements.txt -r requirements-dev.txt
+pytest --cov                                         # coverage of main.py + src/
+```
+
+Tests use the real tiktoken, rank-bm25, pypdf, SQLAlchemy/Alembic (SQLite) and an in-memory Qdrant. The embedding and reranker models are replaced by deterministic fakes, and the LLM by `MockProvider`. No test calls Gemini.
+
+---
+
+## 💾 Persistence
+
+Documents, chunks, API keys and chat logs live in Postgres; vectors live in Qdrant. Both use named volumes. The BM25 index is rebuilt from Postgres on startup. See [docs/PERSISTENCE.md](docs/PERSISTENCE.md) for the full inventory of state and what survives a restart.
 
 ---
 

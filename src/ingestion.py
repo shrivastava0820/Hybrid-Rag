@@ -82,6 +82,13 @@ def chunk_text(
     one chunk reappear as the first tokens of the next, so anything near a
     boundary still shows up whole in at least one chunk.
     """
+    if chunk_size <= 0:
+        raise ValueError(f"chunk_size must be positive, got {chunk_size}")
+    if not 0 <= overlap < chunk_size:
+        # overlap >= chunk_size would make the window step zero (infinite
+        # loop / range() error) or negative (silently producing no chunks).
+        raise ValueError(f"overlap must be in [0, chunk_size), got overlap={overlap}, chunk_size={chunk_size}")
+
     tokens = _ENCODING.encode(text)
     chunks = []
 

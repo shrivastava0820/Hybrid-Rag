@@ -131,3 +131,38 @@ def enforce_rate_limit(api_key: ApiKey, response: Response) -> None:
     response.headers["X-RateLimit-Limit"] = str(limit)
     response.headers["X-RateLimit-Remaining"] = str(remaining)
 
+
+
+# --- LLM call budget ----------------------------------------------------------
+#
+# Separate from the per-key *request* limit above: these caps count outbound
+# LLM calls (every HTTP attempt to Gemini, including retries and fallback),
+# so the shared free-tier quota cannot be exhausted by one user, nor by all
+# users together.
+
+LLM_WINDOW_SECONDS = 60
+GLOBAL_LLM_BUCKET = "llm:global"
+
+
+def llm_call_budget(api_key_id: int | None) -> Callable[[], None]:
+    """Return a hook that reserves one LLM call or raises LLMRateLimitedError.
+
+    The per-key LLM cap is checked first so one key hitting its own cap does
+    not consume global capacity.
+    """
+    import llm  # local import: llm must not depend on the auth/db layer
+
+    def _reserve() -> None:
+        limiter = get_rate_limiter()
+        per_key = config.LLM_PER_KEY_MAX_CALLS_PER_MINUTE
+        if per_key > 0 and api_key_id is not None:
+            allowed, _, retry_after = limiter.allow(f"llm:key:{api_key_id}", per_key, LLM_WINDOW_SECONDS)
+            if not allowed:
+                raise llm.LLMRateLimitedError("per-key LLM call limit reached", retry_after, scope="key")
+        global_cap = config.LLM_GLOBAL_MAX_CALLS_PER_MINUTE
+        if global_cap > 0:
+            allowed, _, retry_after = limiter.allow(GLOBAL_LLM_BUCKET, global_cap, LLM_WINDOW_SECONDS)
+            if not allowed:
+                raise llm.LLMRateLimitedError("global LLM call limit reached", retry_after, scope="global")
+
+    return _reserve

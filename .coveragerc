@@ -1,0 +1,14 @@
+[run]
+source =
+    main
+    src
+omit =
+    src/__pycache__/*
+
+[report]
+show_missing = true
+skip_empty = true
+# CLI entry points (`python src/x.py ...`) are not part of the API/retrieval
+# runtime surface measured here.
+exclude_also =
+    if __name__ == .__main__.:

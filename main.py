@@ -20,18 +20,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from collections.abc import Iterator
 import json
+import time
 
 from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, field_validator
 from pypdf.errors import PdfReadError
 
 import config
 from auth import require_scope
+import chat_log
 from db import ApiKey, init_db
 import generation
+import index_sync
 import ingest_pipeline
 import llm
+import rate_limit
 import retrieval
 from config import DEFAULT_TOP_K
 
@@ -40,6 +45,12 @@ logger = logging.getLogger("rag")
 
 LLM_UNAVAILABLE_MESSAGE = (
     "The answer service is temporarily unavailable. Please try again in a few moments."
+)
+LLM_KEY_LIMIT_MESSAGE = (
+    "You have reached your answer limit for this minute. Please wait and try again."
+)
+LLM_GLOBAL_LIMIT_MESSAGE = (
+    "The answer service is at capacity right now. Please try again in a minute."
 )
 
 
@@ -83,7 +94,12 @@ def validate_llm_config() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     validate_secrets()
-    init_db()
+    if config.DB_AUTO_MIGRATE:
+        init_db()  # alembic upgrade head
+    # BM25 lives in memory; rebuild it from the chunks table so a restart
+    # serves exactly the same sparse results as before.
+    indexed = index_sync.rebuild()
+    logger.info("BM25 index rebuilt from database: %d chunks", indexed)
     yield
 
 
@@ -187,9 +203,18 @@ async def ingest(
     dest_path.write_bytes(content)
 
     try:
-        summary = ingest_pipeline.ingest_document(dest_path, owner_id=api_key.owner_id)
+        # The embedding model is loaded once per process (retrieval.get_model)
+        # instead of being reloaded on every upload.
+        summary = await run_in_threadpool(
+            ingest_pipeline.ingest_document,
+            dest_path,
+            owner_id=api_key.owner_id,
+            model=retrieval.get_model(),
+        )
+    except ingest_pipeline.EmptyDocumentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     except (PdfReadError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"Failed to parse PDF: {exc}") from exc
+        raise HTTPException(status_code=400, detail=f"Failed to parse PDF: {exc}") from None
 
     return IngestResponse(**summary)
 
@@ -197,13 +222,15 @@ async def ingest(
 def _retrieve(request: AskRequest, owner_id: str) -> list[dict]:
     if request.mode == "vector":
         return retrieval.retrieve_vector(request.question, top_k=request.top_k, owner_id=owner_id)
+    # Another worker/container may have ingested since this process built
+    # its BM25 index; rebuild from the database if so.
+    index_sync.ensure_fresh()
     return retrieval.retrieve_hybrid(request.question, top_k=request.top_k, owner_id=owner_id)
 
 
 def _llm_unavailable(exc: Exception) -> HTTPException:
-    # Provider error messages are written to never contain the API key, but
-    # only the exception *type* and our own message reach the log, and only a
-    # generic message reaches the client.
+    # Provider error messages are written to never contain the API key, and
+    # only a generic message reaches the client.
     logger.warning("LLM unavailable: %s", exc)
     return HTTPException(
         status_code=503,
@@ -212,22 +239,68 @@ def _llm_unavailable(exc: Exception) -> HTTPException:
     )
 
 
+def _llm_rate_limited(exc: llm.LLMRateLimitedError) -> HTTPException:
+    logger.info("LLM call refused by budget (%s scope)", exc.scope)
+    detail = LLM_KEY_LIMIT_MESSAGE if exc.scope == "key" else LLM_GLOBAL_LIMIT_MESSAGE
+    return HTTPException(status_code=429, detail=detail, headers={"Retry-After": str(exc.retry_after)})
+
+
+class _ChatLogger:
+    """Collects one exchange's outcome and writes it to chat_logs exactly once."""
+
+    def __init__(self, request: AskRequest, api_key: ApiKey, streamed: bool) -> None:
+        self.request = request
+        self.api_key_id = api_key.id
+        self.owner_id = api_key.owner_id
+        self.streamed = streamed
+        self.started = time.perf_counter()
+        self.source_ids: list[str] = []
+
+    def write(self, status: str, answer: str | None = None) -> None:
+        chat_log.record(
+            api_key_id=self.api_key_id,
+            owner_id=self.owner_id,
+            question=self.request.question,
+            answer=answer,
+            mode=self.request.mode,
+            top_k=self.request.top_k,
+            source_chunk_ids=self.source_ids,
+            status=status,
+            streamed=self.streamed,
+            latency_ms=(time.perf_counter() - self.started) * 1000,
+        )
+
+
 @app.post(
     "/ask",
     response_model=AskResponse,
-    responses={503: {"description": "LLM provider unavailable"}},
+    responses={
+        429: {"description": "Per-key request limit, or per-key/global LLM call limit, reached"},
+        503: {"description": "LLM provider unavailable"},
+    },
 )
 def ask(
     request: AskRequest,
     api_key: ApiKey = Depends(require_scope("ask")),
 ) -> AskResponse:
+    log = _ChatLogger(request, api_key, streamed=False)
     chunks = _retrieve(request, api_key.owner_id)
+    log.source_ids = [chunk["chunk_id"] for chunk in chunks]
 
     try:
-        answer = generation.generate_answer(request.question, chunks)
+        answer = generation.generate_answer(
+            request.question,
+            chunks,
+            on_request=rate_limit.llm_call_budget(api_key.id),
+        )
+    except llm.LLMRateLimitedError as exc:
+        log.write("llm_rate_limited")
+        raise _llm_rate_limited(exc) from None
     except llm.LLMUnavailableError as exc:
+        log.write("llm_unavailable")
         raise _llm_unavailable(exc) from None
 
+    log.write("ok", answer)
     return AskResponse(
         answer=answer,
         sources=[SourceChunk(**chunk) for chunk in chunks],
@@ -243,6 +316,7 @@ def _sse(event: str, data: dict) -> str:
     "/ask/stream",
     responses={
         200: {"content": {"text/event-stream": {}}, "description": "SSE stream: sources, token*, done | error"},
+        429: {"description": "Per-key request limit, or per-key/global LLM call limit, reached"},
         503: {"description": "LLM provider unavailable"},
     },
 )
@@ -258,31 +332,46 @@ def ask_stream(
       event: token    data: {"text": "..."}          (repeated)
       event: done     data: {}
     If the provider fails mid-stream, an `event: error` with a friendly
-    message replaces `done`. If it fails before streaming starts, the
-    endpoint returns a normal HTTP 503 instead of a stream.
+    message replaces `done`. If it fails (or the LLM call budget refuses)
+    before streaming starts, the endpoint returns a normal 503 / 429.
     """
+    log = _ChatLogger(request, api_key, streamed=True)
     chunks = _retrieve(request, api_key.owner_id)
+    log.source_ids = [chunk["chunk_id"] for chunk in chunks]
     sources = [SourceChunk(**chunk).model_dump() for chunk in chunks]
 
     try:
-        fragments = generation.stream_answer(request.question, chunks)
+        fragments = generation.stream_answer(
+            request.question,
+            chunks,
+            on_request=rate_limit.llm_call_budget(api_key.id),
+        )
         # Pull the first fragment before committing to a 200 response, so
         # an unavailable provider still yields a proper 503.
         first = next(fragments, None)
+    except llm.LLMRateLimitedError as exc:
+        log.write("llm_rate_limited")
+        raise _llm_rate_limited(exc) from None
     except llm.LLMUnavailableError as exc:
+        log.write("llm_unavailable")
         raise _llm_unavailable(exc) from None
 
     def event_stream() -> Iterator[str]:
+        parts: list[str] = []
         yield _sse("sources", {"sources": sources, "retrieval_mode": request.mode})
         try:
             if first is not None:
+                parts.append(first)
                 yield _sse("token", {"text": first})
             for fragment in fragments:
+                parts.append(fragment)
                 yield _sse("token", {"text": fragment})
         except llm.LLMUnavailableError as exc:
             logger.warning("LLM stream failed: %s", exc)
+            log.write("llm_stream_error", "".join(parts) or None)
             yield _sse("error", {"message": LLM_UNAVAILABLE_MESSAGE})
             return
+        log.write("ok", "".join(parts))
         yield _sse("done", {})
 
     # Returning a Response directly skips FastAPI's merge of dependency-set

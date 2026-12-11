@@ -12,7 +12,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.13.0 \
     && pip install --no-cache-dir -r requirements.txt
 
-COPY main.py .
+COPY main.py alembic.ini ./
+COPY migrations/ ./migrations/
 COPY src/ ./src/
 
 EXPOSE 8000
