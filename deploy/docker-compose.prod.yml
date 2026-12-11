@@ -1,6 +1,8 @@
-# Production stack for one Oracle Cloud Always Free VM. Driven by
-# deploy/deploy.sh, which writes /opt/hybrid-rag/.env from the host-only
-# secrets file and sets API_IMAGE / FRONTEND_IMAGE (ghcr.io/...:<tag>@sha256:<digest>).
+# Production stack for the single Azure VM (Standard_B2als_v2: 2 vCPU, 4 GiB, x64).
+# Driven by deploy/deploy.sh with two env files:
+#   ~/app/.env                 secrets + settings, only on the VM (mode 600)
+#   ~/app/state/release.env    API_IMAGE / FRONTEND_IMAGE (ghcr.io/...:<tag>@sha256:<digest>)
+#                              and APP_DIR, written by deploy.sh
 #
 #   nginx (80/443, TLS via Let's Encrypt) -> frontend (Flask UI, "/")  -> app
 #                                          -> app (FastAPI API routes) -> postgres, qdrant
@@ -8,6 +10,8 @@
 #
 # Only nginx publishes ports. /metrics is blocked at nginx.
 # Users sign in to the UI with their own API key; there is no shared key.
+# Every service restarts on boot (restart: unless-stopped), so starting a
+# deallocated VM brings the last deployed release back by itself.
 
 name: hybrid-rag
 
@@ -23,7 +27,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: rag
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in secrets.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in ~/app/.env}
       POSTGRES_DB: rag
     volumes:
       - pg_data:/var/lib/postgresql/data
@@ -53,10 +57,10 @@ services:
       DB_AUTO_MIGRATE: "true"
       QDRANT_URL: http://qdrant:6333
       LLM_PROVIDER: gemini
-      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in secrets.env}
-      GEMINI_MODEL: ${GEMINI_MODEL:?set GEMINI_MODEL in secrets.env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in ~/app/.env}
+      GEMINI_MODEL: ${GEMINI_MODEL:?set GEMINI_MODEL in ~/app/.env}
       GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-}
-      API_KEY_HASH_SECRET: ${API_KEY_HASH_SECRET:?set API_KEY_HASH_SECRET in secrets.env}
+      API_KEY_HASH_SECRET: ${API_KEY_HASH_SECRET:?set API_KEY_HASH_SECRET in ~/app/.env}
       # Keep these under the Gemini free tier (every retry counts as a call).
       LLM_GLOBAL_MAX_CALLS_PER_MINUTE: ${LLM_GLOBAL_MAX_CALLS_PER_MINUTE:-8}
       LLM_PER_KEY_MAX_CALLS_PER_MINUTE: ${LLM_PER_KEY_MAX_CALLS_PER_MINUTE:-4}
@@ -70,7 +74,8 @@ services:
       qdrant:
         condition: service_started
     # Healthcheck comes from the image (GET /health -> database + Qdrant).
-    # Measured: ~490 MiB idle cold, ~890 MiB with embedder + reranker loaded.
+    # Measured: ~490 MiB idle cold, ~1 GiB after the first query (embedder +
+    # reranker loaded). The VM has 4 GiB + 2 GiB swap (bootstrap.sh).
     mem_limit: 2048m
     logging: *logging
 
@@ -80,7 +85,7 @@ services:
     environment:
       APP_ENV: production
       BACKEND_URL: http://app:8000
-      FRONTEND_SECRET_KEY: ${FRONTEND_SECRET_KEY:?set FRONTEND_SECRET_KEY in secrets.env}
+      FRONTEND_SECRET_KEY: ${FRONTEND_SECRET_KEY:?set FRONTEND_SECRET_KEY in ~/app/.env}
     depends_on:
       app:
         condition: service_healthy
@@ -95,11 +100,11 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN in secrets.env}
+      DOMAIN: ${DOMAIN:?set DOMAIN in ~/app/.env}
     volumes:
       - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
-      - /opt/hybrid-rag/letsencrypt:/etc/letsencrypt:ro
-      - /opt/hybrid-rag/certbot-www:/var/www/certbot:ro
+      - ${APP_DIR:?APP_DIR is set by deploy.sh}/letsencrypt:/etc/letsencrypt:ro
+      - ${APP_DIR:?APP_DIR is set by deploy.sh}/certbot-www:/var/www/certbot:ro
     # Reload every 6h so renewed certificates are picked up without downtime.
     command: ["/bin/sh", "-c", "while :; do sleep 6h; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
     depends_on:
@@ -112,8 +117,8 @@ services:
     image: certbot/certbot:v4.0.0
     restart: unless-stopped
     volumes:
-      - /opt/hybrid-rag/letsencrypt:/etc/letsencrypt
-      - /opt/hybrid-rag/certbot-www:/var/www/certbot
+      - ${APP_DIR:?APP_DIR is set by deploy.sh}/letsencrypt:/etc/letsencrypt
+      - ${APP_DIR:?APP_DIR is set by deploy.sh}/certbot-www:/var/www/certbot
     entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"]
     mem_limit: 128m
     logging: *logging

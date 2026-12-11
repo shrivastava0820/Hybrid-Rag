@@ -106,18 +106,9 @@ jobs:
             eval/eval_results.md
 
   docker:
-    name: docker build ${{ matrix.arch }} (no push)
+    name: docker build (amd64, no push)
     needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          # The production VM is Arm (Oracle Ampere A1): build natively there too.
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -128,21 +119,21 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/${{ matrix.arch }}
+          platforms: linux/amd64
           push: false
           load: true
           tags: hybrid-rag-api:ci
-          cache-from: type=gha,scope=api-${{ matrix.arch }}
-          cache-to: type=gha,scope=api-${{ matrix.arch }},mode=max
-      - name: Smoke-test the API image imports on ${{ matrix.arch }}
+          cache-from: type=gha,scope=api-amd64
+          cache-to: type=gha,scope=api-amd64,mode=max
+      - name: Smoke-test the API image imports on amd64
         run: |
-          docker run --rm --entrypoint python hybrid-rag-api:ci -c             "import platform, torch, sentence_transformers, qdrant_client, psycopg, main; print(platform.machine(), torch.__version__)"
+          docker run --rm --entrypoint python hybrid-rag-api:ci -c "import platform, torch, sentence_transformers, qdrant_client, psycopg, main; print(platform.machine(), torch.__version__)"
       - name: Build frontend image
         uses: docker/build-push-action@v6
         with:
           context: frontend
-          platforms: linux/${{ matrix.arch }}
+          platforms: linux/amd64
           push: false
           tags: hybrid-rag-frontend:ci
-          cache-from: type=gha,scope=frontend-${{ matrix.arch }}
-          cache-to: type=gha,scope=frontend-${{ matrix.arch }},mode=max
+          cache-from: type=gha,scope=frontend-amd64
+          cache-to: type=gha,scope=frontend-amd64,mode=max

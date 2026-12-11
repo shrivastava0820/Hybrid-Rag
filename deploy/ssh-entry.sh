@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Forced command for the CI deploy key (installed by bootstrap.sh as
-# /opt/hybrid-rag/bin/ssh-entry, root-owned). sshd runs this instead of whatever
-# the client asked for; the request arrives in $SSH_ORIGINAL_COMMAND and only
-# these forms are accepted:
+# Forced command for the CI deploy key. bootstrap.sh installs it as
+# ~/app/bin/ssh-entry and adds the key to ~/.ssh/authorized_keys as
+#   restrict,command="/home/azureuser/app/bin/ssh-entry" ssh-ed25519 AAAA... github-deploy
+# sshd runs this instead of whatever the client asked for; the request arrives
+# in $SSH_ORIGINAL_COMMAND and only these forms are accepted:
 #
 #   deploy <tag> <git-sha> <api-image-digest> <frontend-image-digest>
 #   rollback
@@ -13,9 +14,9 @@
 # run code that is in the repository.
 set -euo pipefail
 
-APP_DIR=/opt/hybrid-rag
+APP_DIR="${HYBRID_RAG_HOME:-$HOME/app}"
 # shellcheck source=/dev/null
-source /etc/hybrid-rag.env # GITHUB_REPO
+source "$APP_DIR/host.env" # GITHUB_REPO
 
 die() { echo "ssh-entry: $*" >&2; exit 2; }
 
@@ -37,6 +38,12 @@ case "${args[0]:-}" in
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "bad git sha"
     [[ "$api_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "bad api image digest"
     [[ "$frontend_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "bad frontend image digest"
+    # raw.githubusercontent.com also serves commits that only exist in forks, so
+    # require <sha> to be exactly what <tag> points to in THIS repository (tags
+    # can only be pushed by people with write access).
+    tag_sha="$(curl -fsSL --retry 3 -H "Accept: application/vnd.github.sha" \
+      "https://api.github.com/repos/$GITHUB_REPO/commits/$tag")" || die "cannot resolve tag $tag in $GITHUB_REPO"
+    [[ "$tag_sha" == "$sha" ]] || die "tag $tag points to ${tag_sha:0:40}, not $sha"
     release="$APP_DIR/releases/$sha"
     mkdir -p "$release/nginx"
     base="https://raw.githubusercontent.com/$GITHUB_REPO/$sha/deploy"

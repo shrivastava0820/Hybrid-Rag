@@ -1,35 +1,41 @@
 #!/usr/bin/env bash
-# On-host deploy script. Runs as the "deploy" user, started by the SSH forced
-# command (deploy/ssh-entry.sh) that .github/workflows/deploy.yml connects to.
+# On-host deploy script for the Azure VM. Runs as the VM's admin user (azureuser),
+# started by the SSH forced command (deploy/ssh-entry.sh) that
+# .github/workflows/deploy.yml connects to.
 #
 #   deploy.sh deploy <tag> <api-digest> <frontend-digest>
 #                        pull + start both images; on failure roll back automatically
 #   deploy.sh rollback   switch back to the previously recorded good release
-#   deploy.sh redeploy   restart the current release (e.g. after editing secrets.env)
+#   deploy.sh redeploy   restart the current release (e.g. after editing ~/app/.env)
 #   deploy.sh status     print current/previous releases and container state
 #
-# Release files (this script, compose file, nginx template) live in
-# /opt/hybrid-rag/releases/<git-sha>/, fetched at the tagged commit.
-# Secrets live only on this host in /opt/hybrid-rag/secrets.env (mode 600,
-# created by bootstrap.sh); they are never stored in git or in GitHub.
+# Layout (APP_DIR, default ~/app):
+#   .env                 secrets + settings; only on this VM (mode 600), never in git
+#   host.env             GITHUB_REPO, IMAGE_REPO, FRONTEND_IMAGE_REPO (bootstrap.sh)
+#   releases/<git-sha>/  this script, compose file and nginx template at that commit
+#   state/current|previous  "<tag> <release-dir> <api-image> <frontend-image>"
+#   state/release.env    API_IMAGE / FRONTEND_IMAGE / APP_DIR for the running release
+#   letsencrypt/, certbot-www/  TLS certificates and the ACME webroot
 set -euo pipefail
 
-APP_DIR=/opt/hybrid-rag
+APP_DIR="${HYBRID_RAG_HOME:-$HOME/app}"
 STATE_DIR="$APP_DIR/state"
-SECRETS_FILE="$APP_DIR/secrets.env"
-ENV_FILE="$APP_DIR/.env"
+SECRETS_FILE="$APP_DIR/.env"
+RELEASE_ENV="$STATE_DIR/release.env"
 RELEASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REQUIRED_PARAMS=(GEMINI_API_KEY GEMINI_MODEL POSTGRES_PASSWORD API_KEY_HASH_SECRET FRONTEND_SECRET_KEY DOMAIN LETSENCRYPT_EMAIL)
 HEALTH_TIMEOUT=300
 
 # shellcheck source=/dev/null
-source /etc/hybrid-rag.env # GITHUB_REPO, IMAGE_REPO, FRONTEND_IMAGE_REPO (written by bootstrap.sh)
+source "$APP_DIR/host.env" # GITHUB_REPO, IMAGE_REPO, FRONTEND_IMAGE_REPO (written by bootstrap.sh)
 
 log() { printf '%s deploy: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 die() { log "ERROR: $*"; exit 1; }
 
+# The release file comes last, so API_IMAGE/FRONTEND_IMAGE in .env can't override it.
 compose() {
-  docker compose --project-name hybrid-rag --env-file "$ENV_FILE" -f "$1/docker-compose.prod.yml" "${@:2}"
+  docker compose --project-name hybrid-rag --env-file "$SECRETS_FILE" --env-file "$RELEASE_ENV" \
+    -f "$1/docker-compose.prod.yml" "${@:2}"
 }
 
 # Every required key must have a value; checked before anything is changed.
@@ -41,40 +47,52 @@ check_secrets() {
   done
 }
 
-# Write $ENV_FILE = the KEY=value lines of $SECRETS_FILE + the two image refs.
-render_env() {
-  local api_image="$1" frontend_image="$2" tmp
-  check_secrets || return 1
-  tmp="$(mktemp "$APP_DIR/.env.XXXXXX")"
-  chmod 600 "$tmp"
-  grep -E '^[A-Z][A-Z0-9_]*=' "$SECRETS_FILE" | grep -Ev '^(API_IMAGE|FRONTEND_IMAGE)=' >"$tmp" || true
-  printf 'API_IMAGE=%s\nFRONTEND_IMAGE=%s\n' "$api_image" "$frontend_image" >>"$tmp"
-  mv "$tmp" "$ENV_FILE"
+write_release_env() {
+  local tmp
+  tmp="$(mktemp "$STATE_DIR/release.env.XXXXXX")"
+  printf 'API_IMAGE=%s\nFRONTEND_IMAGE=%s\nAPP_DIR=%s\n' "$1" "$2" "$APP_DIR" >"$tmp"
+  mv "$tmp" "$RELEASE_ENV"
 }
 
-env_value() { grep -m1 "^$1=" "$ENV_FILE" | cut -d= -f2-; }
+env_value() { grep -m1 "^$1=" "$SECRETS_FILE" | cut -d= -f2-; }
 
-# First deploy only: get a real Let's Encrypt certificate (nginx needs one to start).
+# First deploy only: get a real certificate (nginx needs one to start).
+# Renewals run in the certbot container and are not affected by the
+# per-domain issuance limit; see docs/DEPLOY.md about *.cloudapp.azure.com.
 ensure_certificate() {
-  local release="$1" domain email live
+  local release="$1" domain email live server eab_kid eab_hmac
   domain="$(env_value DOMAIN)"
   email="$(env_value LETSENCRYPT_EMAIL)"
+  server="$(env_value ACME_SERVER || true)"
+  eab_kid="$(env_value ACME_EAB_KID || true)"
+  eab_hmac="$(env_value ACME_EAB_HMAC_KEY || true)"
   live="$APP_DIR/letsencrypt/live/$domain"
   if [[ -f "$live/fullchain.pem" ]] && ! grep -q "dummy" "$live/.source" 2>/dev/null; then
     return 0
   fi
-  log "no certificate for $domain yet: bootstrapping Let's Encrypt"
-  mkdir -p "$live"
+  local ca="Let's Encrypt"
+  [[ -z "$server" ]] || ca="$server"
+  log "no certificate for $domain yet: requesting one from $ca"
+  # Called from switch_to's `if`, where `set -e` is off: check each step.
+  mkdir -p "$live" || return 1
   openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj "/CN=localhost" \
-    -keyout "$live/privkey.pem" -out "$live/fullchain.pem" 2>/dev/null
+    -keyout "$live/privkey.pem" -out "$live/fullchain.pem" 2>/dev/null || return 1
   echo dummy >"$live/.source"
-  compose "$release" up -d nginx
+  compose "$release" up -d nginx || return 1
   # Through the certbot container: earlier certbot runs leave root-owned files.
   compose "$release" run --rm --no-deps --entrypoint rm certbot -rf \
-    "/etc/letsencrypt/live/$domain" "/etc/letsencrypt/archive/$domain" "/etc/letsencrypt/renewal/$domain.conf"
-  compose "$release" run --rm --entrypoint certbot certbot certonly --webroot -w /var/www/certbot \
-    -d "$domain" --email "$email" --agree-tos --no-eff-email --non-interactive
-  compose "$release" exec nginx nginx -s reload
+    "/etc/letsencrypt/live/$domain" "/etc/letsencrypt/archive/$domain" \
+    "/etc/letsencrypt/renewal/$domain.conf" || return 1
+  local args=(certonly --webroot -w /var/www/certbot -d "$domain" --email "$email"
+              --agree-tos --no-eff-email --non-interactive)
+  [[ -n "$server" ]] && args+=(--server "$server")
+  [[ -n "$eab_kid" && -n "$eab_hmac" ]] && args+=(--eab-kid "$eab_kid" --eab-hmac-key "$eab_hmac")
+  if ! compose "$release" run --rm --entrypoint certbot certbot "${args[@]}"; then
+    log "certificate request failed. If the log says 'too many certificates', Let's Encrypt's"
+    log "shared limit for azure.com was hit: retry later or set ACME_SERVER/ACME_EAB_* (docs/DEPLOY.md)."
+    return 1
+  fi
+  compose "$release" exec nginx nginx -s reload || return 1
 }
 
 # Healthy = every container HEALTHCHECK passes (app: database + Qdrant) AND,
@@ -94,7 +112,8 @@ switch_to() {
   local tag="$1" release="$2" api_image="$3" frontend_image="$4"
   log "starting $tag: $api_image + $frontend_image (release $release)"
   [[ -f "$release/docker-compose.prod.yml" ]] || { log "release dir $release is missing"; return 1; }
-  render_env "$api_image" "$frontend_image" || return 1
+  check_secrets || return 1
+  write_release_env "$api_image" "$frontend_image" || return 1
   # Public GHCR packages: no registry login needed on the host.
   compose "$release" pull --quiet app frontend ||
     { log "image pull failed for $tag (are both GHCR packages public?)"; return 1; }
@@ -102,7 +121,6 @@ switch_to() {
   healthy "$release" || { log "health checks failed for $tag"; return 1; }
 }
 
-# State files hold one line: "<tag> <release-dir> <api-image> <frontend-image>".
 record() { # record the current good release; previous keeps the old one
   if [[ -f "$STATE_DIR/current" ]]; then cp "$STATE_DIR/current" "$STATE_DIR/previous"; fi
   printf '%s %s %s %s\n' "$@" >"$STATE_DIR/current"
@@ -149,7 +167,7 @@ cmd_rollback() {
   log "rolled back to $tag"
 }
 
-# Re-render .env from secrets.env and restart the current release (after rotating a secret).
+# Restart the current release with the current .env (after rotating a secret).
 cmd_redeploy() {
   [[ -f "$STATE_DIR/current" ]] || die "nothing deployed yet"
   local tag release api frontend
