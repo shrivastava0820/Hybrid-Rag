@@ -1,0 +1,6 @@
+# Shell scripts, templates and container files must keep LF endings (they run on Linux).
+*.sh text eol=lf
+*.tftpl text eol=lf
+*.template text eol=lf
+Dockerfile text eol=lf
+*.yml text eol=lf
