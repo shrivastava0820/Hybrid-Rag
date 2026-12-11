@@ -43,6 +43,8 @@ python-multipart==0.0.20
 PyYAML==6.0.3
 qdrant-client==1.16.1
 rank-bm25==0.2.2
+# Only used when REDIS_URL is set (shared rate-limit state across workers).
+redis==8.2.0
 regex==2026.7.19
 requests==2.34.2
 rich==15.0.0
@@ -52,6 +54,7 @@ scipy==1.18.0
 sentence-transformers==5.6.1
 setuptools==83.0.0
 shellingham==1.5.4
+SQLAlchemy==2.0.48
 starlette==1.3.1
 sympy==1.14.0
 threadpoolctl==3.6.0

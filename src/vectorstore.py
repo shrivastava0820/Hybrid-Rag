@@ -10,11 +10,11 @@ import uuid
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qmodels
 
-from config import EMBEDDING_DIM, QDRANT_COLLECTION, QDRANT_URL
+from config import EMBEDDING_DIM, QDRANT_API_KEY, QDRANT_COLLECTION, QDRANT_URL
 
 
 def get_client() -> QdrantClient:
-    return QdrantClient(url=QDRANT_URL)
+    return QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY or None)
 
 
 def _point_id(chunk_id: str) -> str:
@@ -62,6 +62,7 @@ def upsert_chunks(
                 "text": chunk["text"],
                 "source": chunk["source"],
                 "page_number": chunk["page_number"],
+                **({"owner_id": chunk["owner_id"]} if "owner_id" in chunk else {}),
             },
         )
         for chunk in chunks
@@ -75,14 +76,23 @@ def search(
     top_k: int,
     client: QdrantClient | None = None,
     collection: str = QDRANT_COLLECTION,
+    owner_id: str | None = None,
 ) -> list[dict]:
     """Dense top-k nearest-neighbor search. Returns ranked chunk dicts with a "score" field."""
     client = client or get_client()
     vector = query_embedding.tolist() if hasattr(query_embedding, "tolist") else query_embedding
+    query_filter = (
+        qmodels.Filter(
+            must=[qmodels.FieldCondition(key="owner_id", match=qmodels.MatchValue(value=owner_id))]
+        )
+        if owner_id is not None
+        else None
+    )
 
     results = client.query_points(
         collection_name=collection,
         query=vector,
+        query_filter=query_filter,
         limit=top_k,
     ).points
 

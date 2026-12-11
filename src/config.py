@@ -22,6 +22,9 @@ def _float_env(name: str, default: float) -> float:
     return float(os.getenv(name, str(default)))
 
 
+# --- Environment ---
+APP_ENV = os.getenv("APP_ENV", "development")
+
 # --- Chunking (Step 1) ---
 CHUNK_SIZE_TOKENS = _int_env("CHUNK_SIZE_TOKENS", 400)
 CHUNK_OVERLAP_TOKENS = _int_env("CHUNK_OVERLAP_TOKENS", 50)
@@ -44,13 +47,37 @@ RERANKER_MODEL_NAME = os.getenv("RERANKER_MODEL_NAME", "BAAI/bge-reranker-base")
 # --- Qdrant vector store (Step 2) ---
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "rag_chunks")
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY", "")
 
-# --- Generation LLM (Step 3) ---
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
-OLLAMA_TIMEOUT_SECONDS = _float_env("OLLAMA_TIMEOUT_SECONDS", 60.0)
+# --- Generation LLM (Step 3): Google Gemini API ---
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_BASE_URL = os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
+GEMINI_TIMEOUT_SECONDS = _float_env("GEMINI_TIMEOUT_SECONDS", 60.0)
 
 # --- Shared chunk store (Step 1) ---
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PROCESSED_DIR = DATA_DIR / "processed"
 CHUNKS_PATH = PROCESSED_DIR / "chunks.json"
+
+# --- Auth & Database ---
+DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{(DATA_DIR / 'auth.db').as_posix()}")
+API_KEY_HASH_SECRET = os.getenv("API_KEY_HASH_SECRET", "")
+# Placeholder values shipped in docs/.env.example; refused at startup in production.
+KNOWN_PLACEHOLDER_SECRETS = frozenset(
+    {
+        "change-me-to-a-random-32-byte-secret",
+        "local-dev-secret-change-in-production",
+    }
+)
+MIN_SECRET_LENGTH = 32
+
+# --- Rate Limiting ---
+RATE_LIMIT_REQUESTS = _int_env("RATE_LIMIT_REQUESTS", 60)
+RATE_LIMIT_WINDOW_SECONDS = _int_env("RATE_LIMIT_WINDOW_SECONDS", 60)
+REDIS_URL = os.getenv("REDIS_URL", "")
+
+# --- Input Validation ---
+MAX_UPLOAD_SIZE_BYTES = _int_env("MAX_UPLOAD_SIZE_BYTES", 20 * 1024 * 1024)
+MAX_QUESTION_LENGTH = _int_env("MAX_QUESTION_LENGTH", 1000)
+MAX_TOP_K = _int_env("MAX_TOP_K", 20)

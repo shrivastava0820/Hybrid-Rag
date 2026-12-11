@@ -11,6 +11,7 @@ side by side.
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import requests
@@ -21,7 +22,7 @@ RESULTS_JSON_PATH = EVAL_DIR / "eval_results.json"
 RESULTS_MD_PATH = EVAL_DIR / "eval_results.md"
 
 
-def run_eval(mode: str, base_url: str, top_k: int) -> dict:
+def run_eval(mode: str, base_url: str, top_k: int, api_key: str) -> dict:
     eval_set = json.loads(EVAL_SET_PATH.read_text(encoding="utf-8"))
 
     per_question = []
@@ -29,6 +30,7 @@ def run_eval(mode: str, base_url: str, top_k: int) -> dict:
         response = requests.post(
             f"{base_url}/ask",
             json={"question": item["question"], "mode": mode, "top_k": top_k},
+            headers={"X-API-Key": api_key},
             timeout=120,
         )
         response.raise_for_status()
@@ -81,9 +83,16 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=["vector", "hybrid"], default="vector")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument(
+        "--api-key",
+        default=os.getenv("HRAG_API_KEY", ""),
+        help="X-API-Key for /ask (defaults to the HRAG_API_KEY env var)",
+    )
     args = parser.parse_args()
+    if not args.api_key:
+        parser.error("an API key is required: pass --api-key or set HRAG_API_KEY")
 
-    result = run_eval(args.mode, args.base_url, args.top_k)
+    result = run_eval(args.mode, args.base_url, args.top_k, args.api_key)
     save_results(result)
 
     print(f"mode={result['mode']} top_k={result['top_k']} hit_rate={result['hit_rate']:.2%} "

@@ -45,13 +45,22 @@ def get_index() -> BM25Okapi | None:
     return _bm25
 
 
-def search(query: str, top_k: int) -> list[dict]:
+def search(query: str, top_k: int, owner_id: str | None = None) -> list[dict]:
     """query -> BM25 scoring -> ranked list of chunk dicts, each carrying a "score"."""
     bm25 = get_index()
     if bm25 is None:
         return []
 
+    if owner_id is not None:
+        candidate_indices = [
+            i for i, cid in enumerate(_chunk_ids) if _chunk_lookup[cid].get("owner_id") == owner_id
+        ]
+        if not candidate_indices:
+            return []
+    else:
+        candidate_indices = range(len(_chunk_ids))
+
     scores = bm25.get_scores(_tokenize(query))
-    ranked_indices = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:top_k]
+    ranked_indices = sorted(candidate_indices, key=lambda i: scores[i], reverse=True)[:top_k]
 
     return [{**_chunk_lookup[_chunk_ids[i]], "score": float(scores[i])} for i in ranked_indices]

@@ -71,7 +71,7 @@ Evaluated on test query benchmarks to measure retrieval hit-rate:
                            v
               +-------------------------+
               |  LLM Generation         |
-              |  (Ollama / Llama 3.2)   |
+              |  (Google Gemini API)    |
               +-------------------------+
 ```
 
@@ -109,7 +109,7 @@ Evaluated on test query benchmarks to measure retrieval hit-rate:
 #### Prerequisites
 - Python 3.10+
 - Running instance of Qdrant (e.g. `docker run -p 6333:6333 qdrant/qdrant`)
-- Ollama running locally (for generation)
+- A Google Gemini API key (`GEMINI_API_KEY`) for answer generation
 
 #### 1. Backend Setup
 ```bash
@@ -135,6 +135,16 @@ Open [http://localhost:5000](http://localhost:5000) in your browser.
 ---
 
 ## 📡 API Reference
+
+### Authentication
+Every `/ingest` and `/ask` request must send an `X-API-Key` header. Keys are stored only as HMAC-SHA256 hashes and are scoped to an `owner_id`; each owner only ever retrieves their own documents (Qdrant and BM25 both filter by `owner_id`).
+
+```bash
+python src/auth.py create --owner alice            # prints the raw key once
+python src/auth.py revoke --id 1
+```
+
+Responses: `401` missing/invalid key, `403` inactive key or missing scope, `429` per-key rate limit exceeded (with `Retry-After`).
 
 ### `POST /ingest`
 Uploads and processes a PDF file into chunks, populating both Qdrant and the BM25 index.
@@ -186,8 +196,13 @@ Key parameters can be configured via environment variables or `.env`:
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `QDRANT_URL` | `http://localhost:6333` | Connection URL for vector store |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama service endpoint |
-| `OLLAMA_MODEL` | `llama3.2` | Model name used for text generation |
+| `GEMINI_API_KEY` | *(none, required for answers)* | Google Gemini API key |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model used for text generation |
+| `API_KEY_HASH_SECRET` | *(none, required)* | HMAC secret for hashing API keys (>= 32 chars in production) |
+| `DATABASE_URL` | `sqlite:///data/auth.db` | Database holding hashed API keys |
+| `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | `60` / `60` | Per-key request limit |
+| `REDIS_URL` | *(empty)* | Optional: share rate-limit state across workers |
+| `MAX_UPLOAD_SIZE_BYTES` / `MAX_QUESTION_LENGTH` / `MAX_TOP_K` | `20971520` / `1000` / `20` | Input validation limits |
 | `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | Dense embedding model |
 | `CHUNK_SIZE_TOKENS` | `400` | Token length per document chunk |
 | `CHUNK_OVERLAP_TOKENS` | `50` | Overlap length between chunks |
@@ -201,7 +216,7 @@ Key parameters can be configured via environment variables or `.env`:
 To run the retrieval benchmark across both vector and hybrid modes:
 
 ```bash
-python eval/run_eval.py
+HRAG_API_KEY=<your key> python eval/run_eval.py --mode hybrid
 ```
 Results will be output to `eval/eval_results.json` and summarized in `eval/eval_results.md`.
 

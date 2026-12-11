@@ -15,8 +15,14 @@ import requests
 load_dotenv()
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
+BACKEND_API_KEY = os.getenv("BACKEND_API_KEY", "")
 
 app = Flask(__name__)
+
+
+def _backend_headers() -> dict[str, str]:
+    api_key = request.headers.get("X-API-Key") or BACKEND_API_KEY
+    return {"X-API-Key": api_key} if api_key else {}
 
 
 @app.get("/")
@@ -39,6 +45,7 @@ def ask():
                 "mode": payload.get("mode", "vector"),
                 "top_k": payload.get("top_k", 5),
             },
+            headers=_backend_headers(),
             timeout=120,
         )
         response.raise_for_status()
@@ -58,6 +65,7 @@ def ingest():
         response = requests.post(
             f"{BACKEND_URL}/ingest",
             files={"file": (upload.filename, upload.stream, upload.mimetype)},
+            headers=_backend_headers(),
             timeout=300,
         )
         response.raise_for_status()
@@ -68,5 +76,6 @@ def ingest():
 
 
 if __name__ == "__main__":
-    debug = os.getenv("FRONTEND_DEBUG", "true").lower() == "true"
+    # Off by default: the Werkzeug debugger allows code execution and this binds 0.0.0.0.
+    debug = os.getenv("FRONTEND_DEBUG", "false").lower() == "true"
     app.run(host="0.0.0.0", port=int(os.getenv("FRONTEND_PORT", "5000")), debug=debug)

@@ -26,12 +26,17 @@ def get_model():
     return _model
 
 
-def retrieve_vector(query: str, top_k: int = DEFAULT_TOP_K, client=None) -> list[dict]:
+def retrieve_vector(
+    query: str,
+    top_k: int = DEFAULT_TOP_K,
+    client=None,
+    owner_id: str | None = None,
+) -> list[dict]:
     """query -> embed -> Qdrant top-k nearest neighbor search -> ranked chunks."""
     model = get_model()
     query_embedding = model.encode(query, convert_to_numpy=True)
 
-    return vectorstore.search(query_embedding, top_k=top_k, client=client)
+    return vectorstore.search(query_embedding, top_k=top_k, client=client, owner_id=owner_id)
 
 
 def retrieve_hybrid(
@@ -41,6 +46,7 @@ def retrieve_hybrid(
     rerank_top_n: int = RERANK_TOP_N,
     rrf_k: int = RRF_K,
     client=None,
+    owner_id: str | None = None,
 ) -> list[dict]:
     """Dense retrieval + sparse retrieval -> RRF fusion -> cross-encoder rerank.
 
@@ -49,8 +55,8 @@ def retrieve_hybrid(
     candidates the (slower) cross-encoder actually scores; top_k is the
     final number of chunks returned after reranking.
     """
-    dense_results = retrieve_vector(query, top_k=fusion_pool, client=client)
-    sparse_results = sparse.search(query, top_k=fusion_pool)
+    dense_results = retrieve_vector(query, top_k=fusion_pool, client=client, owner_id=owner_id)
+    sparse_results = sparse.search(query, top_k=fusion_pool, owner_id=owner_id)
 
     fused = fusion.reciprocal_rank_fusion([dense_results, sparse_results], k=rrf_k)
 

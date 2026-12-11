@@ -17,7 +17,7 @@ from config import DATA_DIR
 from ingestion import chunk_page, parse_pdf
 
 
-def ingest_document(pdf_path: Path, model=None) -> dict:
+def ingest_document(pdf_path: Path, model=None, owner_id: str | None = None) -> dict:
     """Run one PDF through parse -> chunk -> persist -> embed -> upsert.
 
     Returns a small summary dict (pages/chunks counts) so callers (the API
@@ -28,6 +28,11 @@ def ingest_document(pdf_path: Path, model=None) -> dict:
     chunks = []
     for page in pages:
         chunks.extend(chunk_page(page))
+
+    if owner_id is not None:
+        for chunk in chunks:
+            chunk["owner_id"] = owner_id
+            chunk["chunk_id"] = f"{owner_id}:{chunk['chunk_id']}"
 
     store.upsert_chunks(chunks)
     sparse.build_index()  # keep BM25 in sync with the chunk store it's built from

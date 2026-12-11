@@ -4,5 +4,8 @@ __pycache__/
 *.pyc
 .git/
 .env
+*.db
+*.sqlite
+*.sqlite3
 eval/
 *.pdf
