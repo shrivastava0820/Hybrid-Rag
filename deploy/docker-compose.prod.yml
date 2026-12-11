@@ -1,0 +1,106 @@
+# Production stack for a single EC2 host. Driven by deploy/deploy.sh, which
+# writes /opt/hybrid-rag/.env from SSM Parameter Store and sets IMAGE_TAG.
+#
+#   nginx (80/443, TLS via Let's Encrypt) -> app (FastAPI) -> postgres, qdrant
+#   certbot renews certificates; nginx reloads every 6h to pick them up.
+#
+# Only nginx publishes ports. /metrics is blocked at nginx.
+# The Flask frontend is intentionally not deployed: it has no login and proxies
+# every visitor through one shared backend API key.
+
+name: hybrid-rag
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in SSM}
+      POSTGRES_DB: rag
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    logging: *logging
+
+  qdrant:
+    image: qdrant/qdrant:v1.16.1
+    restart: unless-stopped
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    mem_limit: 768m
+    logging: *logging
+
+  app:
+    image: ${ECR_REGISTRY:?}/${ECR_REPOSITORY:?}:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: INFO
+      DATABASE_URL: postgresql+psycopg://rag:${POSTGRES_PASSWORD}@postgres:5432/rag
+      DB_AUTO_MIGRATE: "true"
+      QDRANT_URL: http://qdrant:6333
+      LLM_PROVIDER: gemini
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in SSM}
+      GEMINI_MODEL: ${GEMINI_MODEL:?set GEMINI_MODEL in SSM}
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-}
+      API_KEY_HASH_SECRET: ${API_KEY_HASH_SECRET:?set API_KEY_HASH_SECRET in SSM}
+      LLM_GLOBAL_MAX_CALLS_PER_MINUTE: ${LLM_GLOBAL_MAX_CALLS_PER_MINUTE:-10}
+      LLM_PER_KEY_MAX_CALLS_PER_MINUTE: ${LLM_PER_KEY_MAX_CALLS_PER_MINUTE:-5}
+      RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-60}
+    volumes:
+      - uploads:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    # Healthcheck comes from the image (GET /health -> database + Qdrant).
+    # Measured: ~490 MiB idle cold, ~890 MiB with embedder + reranker loaded.
+    mem_limit: 2048m
+    logging: *logging
+
+  nginx:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in SSM}
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - /opt/hybrid-rag/letsencrypt:/etc/letsencrypt:ro
+      - /opt/hybrid-rag/certbot-www:/var/www/certbot:ro
+    # Reload every 6h so renewed certificates are picked up without downtime.
+    command: ["/bin/sh", "-c", "while :; do sleep 6h; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+    depends_on:
+      - app
+    mem_limit: 128m
+    logging: *logging
+
+  certbot:
+    image: certbot/certbot:v4.0.0
+    restart: unless-stopped
+    volumes:
+      - /opt/hybrid-rag/letsencrypt:/etc/letsencrypt
+      - /opt/hybrid-rag/certbot-www:/var/www/certbot
+    entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"]
+    mem_limit: 128m
+    logging: *logging
+
+volumes:
+  pg_data:
+  qdrant_storage:
+  uploads:

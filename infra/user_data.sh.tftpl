@@ -1,0 +1,40 @@
+#!/bin/bash
+# First-boot bootstrap for the Hybrid RAG host (Amazon Linux 2023).
+# Installs Docker + the compose plugin and writes non-secret deploy settings.
+# Secrets are NOT here: deploy/deploy.sh reads them from SSM at deploy time.
+set -euxo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+# Docker Compose v2 plugin, checksum-verified.
+COMPOSE_VERSION=v2.33.1
+PLUGIN_DIR=/usr/local/lib/docker/cli-plugins
+mkdir -p "$PLUGIN_DIR"
+cd /tmp
+curl -fsSLO "https://github.com/docker/compose/releases/download/$${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+curl -fsSLO "https://github.com/docker/compose/releases/download/$${COMPOSE_VERSION}/docker-compose-linux-x86_64.sha256"
+sha256sum -c docker-compose-linux-x86_64.sha256
+install -m 0755 docker-compose-linux-x86_64 "$PLUGIN_DIR/docker-compose"
+docker compose version
+
+# 2 GB swap as a safety margin when the reranker loads alongside Postgres/Qdrant.
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+install -d -m 0750 /opt/hybrid-rag /opt/hybrid-rag/releases /opt/hybrid-rag/state
+install -d -m 0755 /opt/hybrid-rag/letsencrypt /opt/hybrid-rag/certbot-www
+
+cat > /etc/hybrid-rag.env <<'EOF'
+AWS_REGION=${region}
+SSM_PREFIX=${ssm_prefix}
+ECR_REGISTRY=${ecr_registry}
+ECR_REPOSITORY=${ecr_repository}
+GITHUB_REPO=${github_repo}
+EOF
+chmod 0644 /etc/hybrid-rag.env

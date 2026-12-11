@@ -1,0 +1,156 @@
+name: Deploy
+
+# Release = push a tag like v1.2.3 on a commit that already passed CI on main.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write # GitHub OIDC -> AWS STS (no long-lived AWS keys)
+  actions: read   # to look up the CI run for this commit
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+  EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+  PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+  IMAGE_TAG: ${{ github.ref_name }}
+
+jobs:
+  ci-gate:
+    name: require green CI for this commit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for CI (ci.yml) on ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # CI runs on pushes to main; the tagged commit must be one of those.
+          for attempt in $(seq 1 60); do
+            runs="$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+                    --json status,conclusion,event,url --limit 20)"
+            if jq -e 'any(.[]; .status == "completed" and .conclusion == "success")' <<<"$runs" >/dev/null; then
+              echo "CI passed: $(jq -r 'map(select(.conclusion == "success"))[0].url' <<<"$runs")"
+              exit 0
+            fi
+            if jq -e 'length > 0 and all(.[]; .status == "completed")' <<<"$runs" >/dev/null; then
+              echo "::error::CI did not pass for $GITHUB_SHA"; jq . <<<"$runs"; exit 1
+            fi
+            if [ "$attempt" -ge 10 ] && jq -e 'length == 0' <<<"$runs" >/dev/null; then
+              echo "::error::No CI run found for $GITHUB_SHA. Tag a commit that was pushed to main."; exit 1
+            fi
+            echo "CI not finished yet (attempt $attempt/60); waiting 30s"
+            sleep 30
+          done
+          echo "::error::Timed out waiting for CI"; exit 1
+
+  build-push:
+    name: build + push image to ECR
+    needs: ci-gate
+    runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - id: meta
+        run: echo "image=${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and push ${{ steps.meta.outputs.image }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.image }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+  deploy:
+    name: deploy to EC2 via SSM
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run deploy.sh on the instance
+        id: deploy
+        run: |
+          set -euo pipefail
+          # The instance fetches deploy/ at this exact commit (public repo), then
+          # deploy.sh pulls the image, waits for health, and rolls back itself on failure.
+          script=$(cat <<EOF
+          set -euo pipefail
+          REL=/opt/hybrid-rag/releases/${GITHUB_SHA}
+          mkdir -p "\$REL/nginx"
+          BASE=https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/deploy
+          for f in docker-compose.prod.yml deploy.sh nginx/default.conf.template; do
+            curl -fsSL --retry 3 "\$BASE/\$f" -o "\$REL/\$f"
+          done
+          bash "\$REL/deploy.sh" deploy "${IMAGE_TAG}"
+          EOF
+          )
+          jq -n --arg s "$script" '{commands: [$s], executionTimeout: ["1200"]}' > params.json
+          cmd_id=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "deploy ${IMAGE_TAG}" \
+            --parameters file://params.json \
+            --query Command.CommandId --output text)
+          echo "SSM command: $cmd_id"
+
+          # Poll ourselves: the CLI waiter gives up after ~100s, image pulls take longer.
+          for _ in $(seq 1 130); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$EC2_INSTANCE_ID" \
+                       --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$EC2_INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text | tail -n 80
+          echo "SSM status: $status"
+          [ "$status" = "Success" ]
+
+      - name: Public health check
+        id: health
+        run: |
+          curl -fsS --max-time 10 --retry 12 --retry-delay 10 --retry-all-errors \
+            "${PUBLIC_BASE_URL%/}/health" | tee health.json
+          jq -e '.status == "ok"' health.json >/dev/null
+
+      # deploy.sh already rolls back if the on-host checks fail (deploy step fails).
+      # This covers the case where the host was happy but the public endpoint isn't.
+      - name: Roll back to previous release
+        if: failure() && steps.deploy.outcome == 'success' && steps.health.outcome == 'failure'
+        run: |
+          # state/current = "<tag> <release-dir>" of the release that just went live.
+          # Single quotes on purpose: $(...) must expand on the instance, not here.
+          # shellcheck disable=SC2016
+          rb='bash "$(cut -d" " -f2 /opt/hybrid-rag/state/current)/deploy.sh" rollback'
+          jq -n --arg s "$rb" '{commands: [$s]}' > rb.json
+          cmd_id=$(aws ssm send-command --instance-ids "$EC2_INSTANCE_ID" --document-name AWS-RunShellScript \
+            --comment "rollback from ${IMAGE_TAG}" --parameters file://rb.json --query Command.CommandId --output text)
+          for _ in $(seq 1 90); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$EC2_INSTANCE_ID" \
+                       --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$EC2_INSTANCE_ID" \
+            --query StandardOutputContent --output text | tail -n 40
+          echo "::error::Deploy of ${IMAGE_TAG} failed the public health check; rollback status: $status"
+          exit 1
