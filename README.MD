@@ -243,6 +243,7 @@ Key parameters can be configured via environment variables or `.env`:
 | `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | `60` / `60` | Per-key request limit |
 | `REDIS_URL` | *(empty)* | Optional: share rate-limit state across workers |
 | `LLM_GLOBAL_MAX_CALLS_PER_MINUTE` / `LLM_PER_KEY_MAX_CALLS_PER_MINUTE` | `10` / `5` | Caps on outbound Gemini calls (retries included) so one user can't exhaust the shared quota; `0` disables |
+| `LLM_GLOBAL_MAX_CALLS_PER_DAY` | `0` (off) | Rolling 24 h cap on all Gemini calls, to stay under a free-tier daily quota (in-memory: resets on restart unless `REDIS_URL` is set) |
 | `MAX_UPLOAD_SIZE_BYTES` / `MAX_QUESTION_LENGTH` / `MAX_TOP_K` | `20971520` / `1000` / `20` | Input validation limits |
 | `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | Dense embedding model |
 | `CHUNK_SIZE_TOKENS` | `400` | Token length per document chunk |
@@ -294,9 +295,13 @@ Results are written to `eval/eval_results.json` and `eval/eval_results.md`. CI f
 1. **ruff**: `ruff check` (lint; formatting is not enforced).
 2. **pytest + coverage**: fails below 85% coverage of `main.py` and `src/`.
 3. **retrieval eval**: runs in parallel with the tests; no LLM and no secrets.
-4. **docker build**: builds the API and frontend images; nothing is pushed.
+4. **docker build**: builds the API and frontend images natively on amd64 and arm64 runners, and smoke-tests that the API image imports on each; nothing is pushed.
 
 pip downloads, the BGE models and the tiktoken encoding are cached between runs.
+
+## 🚀 Deployment
+
+Pushing a `v*` tag deploys to one Oracle Cloud Always Free Arm VM, with images on GitHub Container Registry, a DuckDNS name, Let's Encrypt TLS, health checks, and automatic rollback. Everything is free. See [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ---
 

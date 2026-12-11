@@ -38,9 +38,3 @@ Thumbs.db
 *.log
 coverage.xml
 
-# Terraform
-infra/.terraform/
-infra/*.tfstate
-infra/*.tfstate.*
-infra/terraform.tfvars
-infra/.terraform.lock.hcl.bak

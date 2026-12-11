@@ -1,5 +1,6 @@
-# Production stack for a single EC2 host. Driven by deploy/deploy.sh, which
-# writes /opt/hybrid-rag/.env from SSM Parameter Store and sets IMAGE_TAG.
+# Production stack for one Oracle Cloud Always Free VM. Driven by
+# deploy/deploy.sh, which writes /opt/hybrid-rag/.env from the host-only
+# secrets file and sets IMAGE (ghcr.io/...:<tag>@sha256:<digest>).
 #
 #   nginx (80/443, TLS via Let's Encrypt) -> app (FastAPI) -> postgres, qdrant
 #   certbot renews certificates; nginx reloads every 6h to pick them up.
@@ -22,7 +23,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: rag
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in SSM}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in secrets.env}
       POSTGRES_DB: rag
     volumes:
       - pg_data:/var/lib/postgresql/data
@@ -43,7 +44,7 @@ services:
     logging: *logging
 
   app:
-    image: ${ECR_REGISTRY:?}/${ECR_REPOSITORY:?}:${IMAGE_TAG:?}
+    image: ${IMAGE:?IMAGE is set by deploy.sh}
     restart: unless-stopped
     environment:
       APP_ENV: production
@@ -52,12 +53,14 @@ services:
       DB_AUTO_MIGRATE: "true"
       QDRANT_URL: http://qdrant:6333
       LLM_PROVIDER: gemini
-      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in SSM}
-      GEMINI_MODEL: ${GEMINI_MODEL:?set GEMINI_MODEL in SSM}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in secrets.env}
+      GEMINI_MODEL: ${GEMINI_MODEL:?set GEMINI_MODEL in secrets.env}
       GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-}
-      API_KEY_HASH_SECRET: ${API_KEY_HASH_SECRET:?set API_KEY_HASH_SECRET in SSM}
-      LLM_GLOBAL_MAX_CALLS_PER_MINUTE: ${LLM_GLOBAL_MAX_CALLS_PER_MINUTE:-10}
-      LLM_PER_KEY_MAX_CALLS_PER_MINUTE: ${LLM_PER_KEY_MAX_CALLS_PER_MINUTE:-5}
+      API_KEY_HASH_SECRET: ${API_KEY_HASH_SECRET:?set API_KEY_HASH_SECRET in secrets.env}
+      # Keep these under the Gemini free tier (every retry counts as a call).
+      LLM_GLOBAL_MAX_CALLS_PER_MINUTE: ${LLM_GLOBAL_MAX_CALLS_PER_MINUTE:-8}
+      LLM_PER_KEY_MAX_CALLS_PER_MINUTE: ${LLM_PER_KEY_MAX_CALLS_PER_MINUTE:-4}
+      LLM_GLOBAL_MAX_CALLS_PER_DAY: ${LLM_GLOBAL_MAX_CALLS_PER_DAY:-200}
       RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-60}
     volumes:
       - uploads:/app/data
@@ -78,7 +81,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN in SSM}
+      DOMAIN: ${DOMAIN:?set DOMAIN in secrets.env}
     volumes:
       - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
       - /opt/hybrid-rag/letsencrypt:/etc/letsencrypt:ro

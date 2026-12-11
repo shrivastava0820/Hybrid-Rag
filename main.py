@@ -63,6 +63,10 @@ LLM_KEY_LIMIT_MESSAGE = (
 LLM_GLOBAL_LIMIT_MESSAGE = (
     "The answer service is at capacity right now. Please try again in a minute."
 )
+LLM_DAILY_LIMIT_MESSAGE = (
+    "The answer service has used up today's quota. Please try again later."
+)
+LLM_LIMIT_MESSAGES = {"key": LLM_KEY_LIMIT_MESSAGE, "daily": LLM_DAILY_LIMIT_MESSAGE}
 
 
 def validate_secrets() -> None:
@@ -331,7 +335,7 @@ def _llm_unavailable(exc: Exception) -> HTTPException:
 def _llm_rate_limited(exc: llm.LLMRateLimitedError) -> HTTPException:
     logger.info("LLM call refused by budget (%s scope)", exc.scope)
     observability.ERRORS.labels(type=f"llm_rate_limited_{exc.scope}").inc()
-    detail = LLM_KEY_LIMIT_MESSAGE if exc.scope == "key" else LLM_GLOBAL_LIMIT_MESSAGE
+    detail = LLM_LIMIT_MESSAGES.get(exc.scope, LLM_GLOBAL_LIMIT_MESSAGE)
     return HTTPException(status_code=429, detail=detail, headers={"Retry-After": str(exc.retry_after)})
 
 

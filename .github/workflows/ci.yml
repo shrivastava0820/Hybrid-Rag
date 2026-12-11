@@ -105,28 +105,43 @@ jobs:
             eval/eval_results.md
 
   docker:
-    name: docker build (no push)
+    name: docker build ${{ matrix.arch }} (no push)
     needs: test
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          # The production VM is Arm (Oracle Ampere A1): build natively there too.
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      # Layer cache in GitHub Actions cache; the model-download stage is
-      # independent of requirements.txt, so models are re-downloaded only
-      # when the Dockerfile's model stage changes.
+      # Layer cache in GitHub Actions cache (same scopes as the deploy workflow);
+      # the model-download stage is independent of requirements.txt, so models
+      # are re-downloaded only when the Dockerfile's model stage changes.
       - name: Build API image
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/${{ matrix.arch }}
           push: false
+          load: true
           tags: hybrid-rag-api:ci
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,scope=api,mode=max
+          cache-from: type=gha,scope=api-${{ matrix.arch }}
+          cache-to: type=gha,scope=api-${{ matrix.arch }},mode=max
+      - name: Smoke-test the API image imports on ${{ matrix.arch }}
+        run: |
+          docker run --rm --entrypoint python hybrid-rag-api:ci -c             "import platform, torch, sentence_transformers, qdrant_client, psycopg, main; print(platform.machine(), torch.__version__)"
       - name: Build frontend image
         uses: docker/build-push-action@v6
         with:
           context: frontend
+          platforms: linux/${{ matrix.arch }}
           push: false
           tags: hybrid-rag-frontend:ci
-          cache-from: type=gha,scope=frontend
-          cache-to: type=gha,scope=frontend,mode=max
+          cache-from: type=gha,scope=frontend-${{ matrix.arch }}
+          cache-to: type=gha,scope=frontend-${{ matrix.arch }},mode=max

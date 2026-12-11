@@ -73,6 +73,7 @@ def test_per_key_cap_is_checked_before_global_so_it_does_not_eat_global_capacity
 def test_zero_disables_caps(app_env, monkeypatch):
     monkeypatch.setattr(config, "LLM_PER_KEY_MAX_CALLS_PER_MINUTE", 0)
     monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 0)
+    monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_DAY", 0)
     budget = rate_limit.llm_call_budget(api_key_id=1)
     for _ in range(50):
         budget()
@@ -137,3 +138,42 @@ def test_gemini_network_retry_also_consumes_budget(app_env, monkeypatch):
     with pytest.raises(llm.LLMRateLimitedError):
         provider.generate("p", on_request=rate_limit.llm_call_budget(api_key_id=1))
     assert len(http.calls) == 1
+
+
+def test_daily_cap_returns_429_for_every_key_once_used_up(client, make_key, monkeypatch, with_chunks):
+    monkeypatch.setattr(config, "LLM_PER_KEY_MAX_CALLS_PER_MINUTE", 100)
+    monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 100)
+    monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_DAY", 2)
+    mock = llm.MockProvider()
+    llm.set_provider(mock)
+    key_a, _ = make_key(owner_id="alice")
+    key_b, _ = make_key(owner_id="bob")
+
+    assert _ask(client, key_a).status_code == 200
+    assert _ask(client, key_b).status_code == 200
+    for key in (key_a, key_b):
+        refused = _ask(client, key)
+        assert refused.status_code == 429
+        assert refused.json()["detail"] == main.LLM_DAILY_LIMIT_MESSAGE
+        # The rolling day window frees its oldest slot ~24h after it was used.
+        assert 23 * 3600 < int(refused.headers["Retry-After"]) <= 24 * 3600
+
+
+def test_daily_cap_is_independent_of_the_minute_window(app_env, monkeypatch):
+    now = [1000.0]
+    limiter = rate_limit.SlidingWindowRateLimiter(clock=lambda: now[0])
+    monkeypatch.setattr(rate_limit, "get_rate_limiter", lambda: limiter)
+    monkeypatch.setattr(config, "LLM_PER_KEY_MAX_CALLS_PER_MINUTE", 0)
+    monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 1)
+    monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_DAY", 3)
+    budget = rate_limit.llm_call_budget(api_key_id=1)
+
+    for _ in range(3):  # one call per minute: the minute cap never trips
+        budget()
+        now[0] += 61
+    with pytest.raises(llm.LLMRateLimitedError) as excinfo:
+        budget()
+    assert excinfo.value.scope == "daily"
+
+    now[0] = 1000.0 + 24 * 3600 + 1  # the first call has left the 24h window
+    budget()

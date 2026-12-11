@@ -1,193 +1,221 @@
-# Deploying to AWS: one EC2 host with Docker Compose
+# Deploying Hybrid RAG for $0
+
+One Oracle Cloud **Always Free** Arm VM runs everything with Docker Compose. Images live in **GitHub Container Registry** (public package), the hostname is a free **DuckDNS** subdomain, TLS comes from **Let's Encrypt**, and releases are deployed by **GitHub Actions** over SSH.
 
 ```
-            Internet
-               │  80/443 (22 only from your IP, optional)
-        ┌──────▼──────────────────────── EC2 (Elastic IP) ───────────────┐
-        │  nginx ── TLS (Let's Encrypt, certbot renews) ──► app (FastAPI)│
-        │                                                   │      │     │
-        │                                            postgres   qdrant   │
-        └────────────────────────────────────────────────────────────────┘
-  GitHub Actions ──OIDC──► AWS: push image to ECR, SSM Run Command → deploy.sh
-  Secrets: SSM Parameter Store (SecureString) → /opt/hybrid-rag/.env (mode 600) at deploy time
+                  https://<name>.duckdns.org
+                              │
+┌─ Oracle Cloud Always Free VM (Ampere A1, Ubuntu 24.04 arm64) ───────────────┐
+│  nginx :80/:443 ──► app (FastAPI) ──► postgres                              │
+│  certbot (renews)        │       └──► qdrant                                │
+│                          └──► Gemini API (free tier)                         │
+│  duckdns.timer keeps the DNS record on this VM's IP                          │
+└──────────────────────────────────────────────────────────────────────────────┘
+        ▲  ssh deploy@… "deploy <tag> <sha> <digest>"  (key can run nothing else)
+GitHub Actions on tag v*: CI gate → build amd64 + arm64 → ghcr.io/<owner>/hybrid-rag-api:<tag> → deploy → /health → rollback on failure
 ```
 
-| File | Purpose |
-| :--- | :--- |
-| `infra/` | Terraform: security group, EC2, Elastic IP, instance IAM role, ECR repository, GitHub OIDC deploy role |
-| `deploy/docker-compose.prod.yml` | Production stack: nginx, certbot, app, Postgres, Qdrant; restart policies, named volumes, memory caps, log rotation |
-| `deploy/nginx/default.conf.template` | HTTPS reverse proxy; `/metrics` blocked; SSE not buffered |
-| `deploy/deploy.sh` | On-host deploy: renders `.env` from SSM, pulls the image, gets the first certificate, waits for health, rolls back automatically |
-| `.github/workflows/deploy.yml` | On a `v*` tag: wait for green CI → build and push to ECR → deploy via SSM → public `/health` → roll back on failure |
+**Status:** the scripts and workflows are written and checked locally (shellcheck, actionlint, `docker compose config`, a 32-case test of `ssh-entry.sh`/`deploy.sh` with stubbed Docker). Nothing has run on Oracle Cloud, GHCR, DuckDNS, or Let's Encrypt yet, and the arm64 image has not been built yet (it builds on GitHub's Arm runners on the first CI run).
 
-> **Nothing here has been applied.** Running `terraform apply` creates billable resources (EC2, EBS, Elastic IP, ECR storage). See the cost estimate below before you run it.
+## 1. Cost: $0, and what keeps it that way
 
----
+| Piece | Price | What keeps it free |
+| :--- | :--- | :--- |
+| Oracle Cloud VM (A1 Flex, up to 4 OCPU / 24 GB total), 200 GB block storage, 10 TB/month egress | $0 (Always Free) | Stay within the Always Free shapes. Don't upgrade the account to Pay As You Go unless you accept that going over the limits gets billed. |
+| GitHub Actions (incl. `ubuntu-24.04-arm` runners) | $0 | The repository is public. |
+| GitHub Container Registry | $0 | The package is public (storage and bandwidth are free for public packages). |
+| DuckDNS subdomain | $0 | |
+| Let's Encrypt certificate | $0 | |
+| Gemini API | $0 (free tier) | Use an API key from a Google Cloud project **without billing enabled**. Then the free tier is a hard limit: when it runs out, calls fail with 429 and nothing is charged. |
+| Postgres, Qdrant, nginx, certbot | $0 | Self-hosted on the VM. |
 
-## 1. Sizing (measured, not guessed)
+Things to know before relying on it. These are Oracle's and Google's terms as I understand them; check the current pages before you sign up:
 
-Container memory, measured with `docker stats` on the hardened images under Docker Desktop. These are container RSS figures; host and OS overhead is extra.
+- **Oracle asks for a card** to verify identity. Always Free resources are not charged.
+- **Always Free A1 instances must be in your home region**, which you choose at signup and cannot change. Popular regions are often "out of capacity" for A1. Pick a less busy region, or retry later.
+- **Oracle may reclaim idle Always Free instances.** Their stated rule is roughly CPU, network and (for A1) memory all under 20% over 7 days. A demo with little traffic can hit that, so keep backups (section 6).
+- **Gemini free tier:** Google may use free-tier prompts and responses to improve its products. Don't upload documents you can't share.
+- **Gemini rate limits** depend on the model and change over time. Look them up in AI Studio and set `LLM_GLOBAL_MAX_CALLS_PER_MINUTE` / `LLM_GLOBAL_MAX_CALLS_PER_DAY` at or below them (section 3.6). Every retry counts as a call.
 
-| Container | Idle, cold (just started) | Idle, warm (embedder + reranker loaded) |
+## 2. Sizing (measured)
+
+Container memory, measured with `docker stats` on the hardened images:
+
+| Container | Idle, cold | Idle, warm (embedder + reranker loaded) |
 | :--- | ---: | ---: |
-| app (FastAPI + BGE small + BGE reranker base) | 493 MiB | **890 MiB** |
+| app | 493 MiB | **890 MiB** |
 | qdrant | 84 MiB | 96 MiB |
 | postgres | 58 MiB | 60 MiB |
-| nginx + certbot | ~20 MiB (expected; not measured) | — |
 | **Stack total** | ~0.65 GiB | **~1.07 GiB** |
 
-On top of that: the Amazon Linux 2023 OS and Docker daemon (roughly 0.4–0.5 GiB), plus spikes during reranking and while embedding large PDFs.
+These were measured on amd64. The arm64 numbers should be close, but they have not been measured.
 
-- **1 GiB (t3.micro / free tier)** does not fit. The warm stack alone exceeds it.
-- **2 GiB (t3.small)** leaves about 0.4 GiB headroom, so it is at risk of the OOM killer during ingest.
-- **4 GiB (t3.medium)**, the default, leaves about 2.5 GiB headroom, plus a 2 GiB swap file created by `user_data`.
-
-The compose memory caps (`app` 2 GiB, `qdrant` 768 MiB, `postgres` 512 MiB) keep one service from starving the others.
-
-**CPU.** The first hybrid query took 5.8 s in the rerank stage, which includes loading the reranker. After that, reranking 20 candidates takes from a few hundred ms to a few seconds on CPU. A t3.medium's baseline is 20% of 2 vCPUs. Under sustained traffic the CPU credits run out and the instance is throttled; `cpu_credits = "standard"` avoids surprise charges. If `rag_stage_duration_seconds{stage="rerank"}` climbs under steady load, move to a compute instance such as `c7i.large`.
-
-The API image is 2.77 GB, mostly the CPU-only torch venv (1.4 GB) and the baked-in models (1.2 GB). The 30 GB root volume holds several releases plus data.
-
-## 2. Cost estimate
-
-Approximate prices: us-east-1, on-demand, Linux, 730 h/month. They come from AWS public pricing as I know it and may have changed, so check the [AWS Pricing Calculator](https://calculator.aws/) for your region before applying.
-
-| Item | Rate | Monthly |
-| :--- | :--- | ---: |
-| EC2 t3.medium | ~$0.0416/h | ~$30.4 |
-| EBS gp3 30 GB | ~$0.08/GB-month | ~$2.4 |
-| Public IPv4 (Elastic IP, attached) | ~$0.005/h | ~$3.7 |
-| ECR storage (shared layers, ~3–5 GB; lifecycle keeps 10 tags) | ~$0.10/GB-month | ~$0.3–0.5 |
-| SSM Parameter Store (standard tier) + `aws/ssm` KMS key | free | $0 |
-| SSM Run Command, Session Manager | free | $0 |
-| Data transfer out | first 100 GB/month free | $0 at low traffic |
-| GitHub Actions | free for public repos | $0 |
-| **Total** | | **≈ $37/month** |
-
-Alternatives: t3.large (8 GiB) is about $67/month; a 1-year Savings Plan cuts EC2 by roughly 30–40%. Not included above: Gemini API usage (billed by Google), EBS snapshots or backups if you enable them, and your domain name.
-
----
+- **Recommended shape:** `VM.Standard.A1.Flex` with **2 OCPU / 12 GB**. That is far more than enough and leaves half the free allowance for something else. Use 4 OCPU / 24 GB if you want faster reranking.
+- **The free AMD shape** (`VM.Standard.E2.1.Micro`, 1 GB RAM) **does not fit**: the warm stack alone is about 1.07 GiB.
+- **Disk:** the API image is 2.77 GB (torch CPU venv 1.4 GB plus models 1.2 GB). The default boot volume (about 47 GB) holds several releases.
+- **Compose memory caps:** `app` 2 GiB, `qdrant` 768 MiB, `postgres` 512 MiB.
 
 ## 3. One-time setup
 
-### 3.1 Permissions for the person running Terraform
+### 3.1 Oracle Cloud: network and VM
 
-These are needed for `terraform apply` and `destroy`. A user with `AdministratorAccess` works. Least privilege is:
-- **EC2:** security groups and rules, `RunInstances`/`TerminateInstances`, `Describe*`, `AllocateAddress`/`AssociateAddress`/`ReleaseAddress`, `CreateTags`.
-- **IAM:** `CreateRole`/`DeleteRole`, `PutRolePolicy`/`DeleteRolePolicy`, `AttachRolePolicy`/`DetachRolePolicy`, `CreateInstanceProfile` and related, `PassRole` on `hybrid-rag-instance`, `CreateOpenIDConnectProvider`/`GetOpenIDConnectProvider`.
-- **ECR:** `CreateRepository`, `PutLifecyclePolicy`, `DeleteRepository`, `Describe*`.
-- **SSM:** `GetParameter` on `/aws/service/ami-amazon-linux-latest/*`.
-- **STS:** `GetCallerIdentity`.
+1. Sign up at cloud.oracle.com and pick your home region (see the caveats above).
+2. **Networking:** Networking → Virtual Cloud Networks → *Start VCN Wizard* → *Create VCN with Internet Connectivity*.
+   - Open the VCN's public subnet → its *Default Security List* → *Add Ingress Rules*.
+   - Add two rules, both with source `0.0.0.0/0`, protocol TCP: destination port `80`, and destination port `443`.
+   - Port 22 is already open. It stays open to the internet because GitHub's runners have no fixed IPs; SSH accepts keys only (`bootstrap.sh` disables passwords).
+3. **VM:** Compute → Instances → *Create instance*:
+   - Image: **Canonical Ubuntu 24.04** (the aarch64 build is picked automatically for A1).
+   - Shape: **Ampere → VM.Standard.A1.Flex**, 2 OCPU / 12 GB.
+   - Networking: the public subnet above, *Assign a public IPv4 address*.
+   - SSH keys: upload **your own** public key. This is your admin login, not the CI key.
 
-### 3.2 Create the infrastructure (billable)
+### 3.2 DuckDNS
 
-```bash
-cd infra
-cp terraform.tfvars.example terraform.tfvars    # set ssh_cidr to $(curl -s https://checkip.amazonaws.com)/32, or leave "" for SSM-only access
-terraform init
-terraform plan -out tf.plan                     # review: 1 EC2, 1 EIP, 1 SG, 2 IAM roles, 1 ECR repo, OIDC provider
-terraform apply tf.plan
-terraform output                                # public_ip, instance_id, ecr_repository, github_deploy_role_arn
-```
+Sign in at duckdns.org, create a subdomain (for example `myrag` → `myrag.duckdns.org`), and keep the page open for the **token**. Don't commit it or paste it anywhere else; `bootstrap.sh` asks for it.
 
-If your account already has GitHub's OIDC provider, set `create_github_oidc_provider = false`. State is local by default; use a remote backend (S3 + DynamoDB lock) for team use.
-
-### 3.3 Put secrets and settings in SSM Parameter Store
-
-These never go in git, tfvars or Terraform state. `deploy.sh` reads everything under `/hybrid-rag/prod/`.
+### 3.3 Create the CI deploy key (on your PC)
 
 ```bash
-P=/hybrid-rag/prod; R=us-east-1
-# Secrets -> SecureString (encrypted with the AWS-managed aws/ssm key). `read -s` keeps them out of shell history.
-read -rs GEMINI_KEY && aws ssm put-parameter --region $R --name $P/GEMINI_API_KEY --type SecureString --value "$GEMINI_KEY" && unset GEMINI_KEY
-aws ssm put-parameter --region $R --name $P/POSTGRES_PASSWORD   --type SecureString --value "$(openssl rand -hex 32)"
-aws ssm put-parameter --region $R --name $P/API_KEY_HASH_SECRET --type SecureString --value "$(openssl rand -hex 32)"
-# Non-secret settings -> String
-aws ssm put-parameter --region $R --name $P/GEMINI_MODEL       --type String --value "<gemini model id>"
-aws ssm put-parameter --region $R --name $P/DOMAIN             --type String --value "rag.example.com"
-aws ssm put-parameter --region $R --name $P/LETSENCRYPT_EMAIL  --type String --value "you@example.com"
-# Optional: GEMINI_FALLBACK_MODEL, LLM_GLOBAL_MAX_CALLS_PER_MINUTE, LLM_PER_KEY_MAX_CALLS_PER_MINUTE, RATE_LIMIT_REQUESTS
+ssh-keygen -t ed25519 -N "" -C github-deploy -f hybrid-rag-deploy
+# hybrid-rag-deploy      -> private key: goes into the GitHub secret (3.5), then delete it locally
+# hybrid-rag-deploy.pub  -> public key: passed to bootstrap.sh
 ```
 
-`POSTGRES_PASSWORD` is placed into a database URL, so use hex (as above) or URL-safe characters only. Changing `API_KEY_HASH_SECRET` later invalidates every issued API key.
+### 3.4 Bootstrap the VM
 
-### 3.4 DNS
+```bash
+ssh ubuntu@<vm-public-ip>
+REF=<commit sha on main>     # pin it: bootstrap installs ssh-entry from this exact commit
+curl -fsSLO "https://raw.githubusercontent.com/<owner>/<repo>/$REF/deploy/bootstrap.sh"
+less bootstrap.sh            # read it first
+sudo bash bootstrap.sh --repo <owner>/<repo> --duckdns myrag --ref "$REF" \
+     --ci-pubkey "ssh-ed25519 AAAA... github-deploy"
+```
 
-Create an `A` record for your domain pointing to `terraform output public_ip`, and wait until `dig +short rag.example.com` returns it. Let's Encrypt validates over port 80 on the first deploy.
+The script prompts for the DuckDNS token. It then:
+- installs Docker and the compose plugin, adds swap, and opens 80/443 in the host firewall;
+- creates the `deploy` user, whose CI key is restricted to `/opt/hybrid-rag/bin/ssh-entry`;
+- writes `/opt/hybrid-rag/secrets.env`, with a generated `POSTGRES_PASSWORD` and `API_KEY_HASH_SECRET`;
+- starts the DuckDNS updater timer and disables SSH password logins.
 
-### 3.5 GitHub (no secrets needed: OIDC replaces AWS keys)
+It ends by printing two values for GitHub. Copy them.
 
-In **Settings → Environments**, create an environment named **`production`**:
-- **Deployment branches and tags:** "Selected", with the tag rule `v*`.
-- Optional: required reviewers, to approve each release.
+Then fill in the remaining secrets (the file is mode 600, owned by `deploy`):
 
-The AWS role trusts only `repo:shrivastava0820/Hybrid-Rag:environment:production`.
+```bash
+sudo -u deploy nano /opt/hybrid-rag/secrets.env
+#   LETSENCRYPT_EMAIL=you@example.com
+#   GEMINI_API_KEY=...        (from a project without billing)
+#   GEMINI_MODEL=...          (a model with a free tier)
+#   GEMINI_FALLBACK_MODEL=... (optional)
+```
 
-In **Settings → Variables → Actions** (repository variables; none of these are secret):
+### 3.5 GitHub
+
+**Settings → Environments → New environment `production`:**
+
+- **Deployment branches and tags** → *Selected branches and tags* → add a **tag** rule `v*`. Only release tags can use this environment's secret.
+- Optional: *Required reviewers* = you, to approve each deploy by hand.
+- **Environment secret** `DEPLOY_SSH_KEY`: the full contents of the private key `hybrid-rag-deploy`. Then delete the local file.
+- **Environment variables:**
 
 | Variable | Value |
 | :--- | :--- |
-| `AWS_REGION` | e.g. `us-east-1` |
-| `AWS_DEPLOY_ROLE_ARN` | `terraform output github_deploy_role_arn` |
-| `ECR_REPOSITORY` | `terraform output ecr_repository` (`hybrid-rag-api`) |
-| `EC2_INSTANCE_ID` | `terraform output instance_id` |
-| `PUBLIC_BASE_URL` | `https://rag.example.com` |
+| `DEPLOY_DOMAIN` | `myrag.duckdns.org` |
+| `DEPLOY_SSH_KNOWN_HOSTS` | the `myrag.duckdns.org ssh-ed25519 AAAA…` line printed by `bootstrap.sh` (pins the VM's host key, so no trust-on-first-use) |
 
-**GitHub secrets required: none.** The workflow uses the built-in `GITHUB_TOKEN` (to read CI status) and OIDC (for AWS).
+That is the only secret. The workflows use the automatic `GITHUB_TOKEN` for GHCR, and no cloud credentials exist anywhere.
 
-What the deploy role (`hybrid-rag-github-deploy`) is allowed to do, and nothing else:
-- `ecr:GetAuthorizationToken` (on `*`).
-- Push and pull on the `hybrid-rag-api` repository only: `BatchCheckLayerAvailability`, `InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`, `PutImage`, `BatchGetImage`, `GetDownloadUrlForLayer`, `DescribeImages`.
-- `ssm:SendCommand` on this one instance, with the `AWS-RunShellScript` document only.
-- `ssm:GetCommandInvocation` and `ssm:ListCommandInvocations` (these do not support resource scoping).
+### 3.6 Gemini limits
 
-What the instance role (`hybrid-rag-instance`) is allowed to do:
-- `AmazonSSMManagedInstanceCore`, for the SSM agent (Run Command and Session Manager).
-- ECR pull on `hybrid-rag-api`.
-- `ssm:GetParameter(s)` and `GetParametersByPath` on `/hybrid-rag/prod/*`.
-- `kms:Decrypt`, only via SSM.
-
----
+`secrets.env` starts with conservative caps: 8 calls/minute in total, 4 per API key, 200 per day. Compare them with the limits AI Studio shows for your model and adjust, then run `redeploy` (section 5). The daily counter is in memory and restarts with the app, so Gemini's own quota remains the real limit. The cap is there to turn quota exhaustion into a clear 429 for users.
 
 ## 4. Releasing
 
 ```bash
-git checkout main && git pull
+git checkout main && git pull           # the commit must have passed CI on main
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-`deploy.yml` then:
-1. Waits for a successful `CI` run on that exact commit. Tag only commits that were pushed to `main`.
-2. Builds the image and pushes `hybrid-rag-api:v0.1.0` to ECR. Tags are immutable, so a released tag always means the same image.
-3. Sends `deploy.sh deploy v0.1.0` via SSM. The instance fetches `deploy/` at the tagged commit, renders `.env` from SSM, pulls the image, and on the first deploy obtains the TLS certificate. It then runs `docker compose up --wait`, which waits for every container's HEALTHCHECK, and checks `https://<domain>/health` through nginx.
-4. If the on-host check fails, `deploy.sh` restarts the previous release itself and the job fails.
-5. If the host was healthy but the public `GET $PUBLIC_BASE_URL/health` fails, the workflow sends `deploy.sh rollback` and the job fails.
+`.github/workflows/deploy.yml` then runs these steps:
 
-The first release has nothing to roll back to.
+1. **ci-gate:** waits for a green `ci.yml` run on that exact commit.
+2. **build (amd64, arm64):** each image is built natively and pushed by digest. Layers are cached in the GitHub Actions cache.
+3. **merge:** creates the multi-arch tag `ghcr.io/<owner>/hybrid-rag-api:v0.1.0` and checks that it contains both amd64 and arm64.
+4. **deploy:**
+   - `ssh deploy@<domain> "deploy v0.1.0 <sha> <digest>"`. The VM fetches `deploy/` at that commit and runs `deploy.sh`.
+   - `deploy.sh` pulls `…:v0.1.0@sha256:<digest>` (pinned, so a re-pushed tag can't change what runs) and starts the stack.
+   - It waits for the container health checks plus `https://<domain>/health` through nginx.
+   - On the first deploy, it also obtains the Let's Encrypt certificate.
+   - If the new release is unhealthy, it **rolls back to the previous release on its own**.
+5. **Public health check:** `https://<domain>/health` from GitHub's network. If that fails after a successful deploy, the workflow runs `rollback` over SSH.
 
-## 5. Operations
+**First release only:** a new GHCR package may be created **private**, and then the VM can't pull it. If the deploy fails with `image pull failed … (is the GHCR package public?)`:
+1. Open github.com/<owner> → *Packages* → `hybrid-rag-api` → *Package settings* → *Change visibility* → **Public**.
+2. Re-run the failed jobs.
 
-```bash
-aws ssm start-session --target <instance-id>          # shell without SSH
-sudo bash "$(cut -d' ' -f2 /opt/hybrid-rag/state/current)/deploy.sh" status
-cd "$(cut -d' ' -f2 /opt/hybrid-rag/state/current)"
-sudo docker compose -p hybrid-rag --env-file /opt/hybrid-rag/.env -f docker-compose.prod.yml logs -f app     # JSON logs with request_id
-sudo docker compose -p hybrid-rag --env-file /opt/hybrid-rag/.env -f docker-compose.prod.yml exec app python src/auth.py create --owner alice
-```
+The image contains only code and public models, no secrets.
 
-- **Manual rollback:** `sudo bash "$(cut -d' ' -f2 /opt/hybrid-rag/state/current)/deploy.sh" rollback`.
-- **Rotate a secret:** update the SSM parameter, then re-run the last release: `deploy.sh deploy <current tag>`.
-- **Database migrations and rollback:** the app runs `alembic upgrade head` on start, and a rollback does not downgrade the schema. Keep migrations backward-compatible: add columns and tables first, and remove them in a later release.
-- **Backups (not set up):** use `pg_dump` from the `postgres` container to S3, or EBS snapshots through Data Lifecycle Manager. Both add a small cost.
-- **Metrics:** `/metrics` is blocked at nginx. To scrape it, use an SSM port-forward or add a private scrape path.
-- **The frontend is not deployed.** It has no login and proxies every visitor through one shared API key.
-
-## 6. Teardown
+### Create the first API key
 
 ```bash
-cd infra && terraform destroy      # removes EC2 (and its volume with all data), EIP, roles, ECR repo
-aws ssm delete-parameters --names /hybrid-rag/prod/GEMINI_API_KEY /hybrid-rag/prod/POSTGRES_PASSWORD \
-  /hybrid-rag/prod/API_KEY_HASH_SECRET /hybrid-rag/prod/GEMINI_MODEL /hybrid-rag/prod/DOMAIN /hybrid-rag/prod/LETSENCRYPT_EMAIL
+ssh ubuntu@<vm-ip>
+sudo -u deploy docker exec -it hybrid-rag-app-1 python src/auth.py create --owner alice --name "alice laptop"
+# prints the X-API-Key once; only its HMAC hash is stored
 ```
 
-`terraform destroy` fails on a non-empty ECR repository unless you delete the images first (`aws ecr batch-delete-image`).
+## 5. Operations (as your admin user on the VM)
+
+```bash
+R="$(cut -d' ' -f2 /opt/hybrid-rag/state/current)"                     # current release dir
+sudo -u deploy bash "$R/deploy.sh" status
+sudo -u deploy docker compose -p hybrid-rag --env-file /opt/hybrid-rag/.env -f "$R/docker-compose.prod.yml" logs -f app   # JSON logs with request_id
+```
+
+- **Manual rollback:** `sudo -u deploy bash "$R/deploy.sh" rollback`, or from CI with `ssh deploy@<domain> rollback`.
+- **Rotate a secret:**
+  1. Edit `/opt/hybrid-rag/secrets.env`.
+  2. Run `sudo -u deploy bash "$R/deploy.sh" redeploy`. This re-renders `.env` and restarts the same image.
+  - Changing `POSTGRES_PASSWORD` in the file does **not** change the existing database user's password. Run `ALTER USER rag PASSWORD '…'` in Postgres first.
+  - Changing `API_KEY_HASH_SECRET` invalidates every API key.
+- **Rotate the CI key:**
+  1. Create a new key pair.
+  2. Re-run `bootstrap.sh` with the new `--ci-pubkey`. It is idempotent and rewrites `authorized_keys`.
+  3. Update `DEPLOY_SSH_KEY` in GitHub.
+- **Update `ssh-entry`:** re-run `bootstrap.sh --ref <new sha>`. The forced command is root-owned and is only changed by bootstrap, never by a deploy.
+- **Certificates:** the `certbot` container renews every 12 h when due, and nginx reloads every 6 h.
+- **Migrations:** the app runs `alembic upgrade head` on start, and a rollback does not downgrade the schema. Keep migrations backward-compatible: add first, remove in a later release.
+- **Metrics:** `/metrics` is blocked at nginx. Read it from inside the app container:
+  ```bash
+  sudo -u deploy docker exec hybrid-rag-app-1 python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/metrics').read().decode())"
+  ```
+
+## 6. Backups (not automated yet)
+
+Until automated backups exist, take a manual one before risky changes:
+
+```bash
+sudo -u deploy docker exec hybrid-rag-postgres-1 pg_dump -U rag -Fc rag > rag-$(date +%F).dump
+```
+
+Qdrant can be rebuilt from Postgres by re-ingesting. Postgres holds the documents, chunks, keys and chat logs, so it's the one to keep. Copy dumps off the VM, because Oracle may reclaim idle instances (section 1).
+
+## 7. Security notes
+
+- **Secrets live only in `/opt/hybrid-rag/secrets.env` on the VM** (and in `.env`, which is rendered from it, mode 600). None are in git, and none are in GitHub except the SSH deploy key.
+- **The CI key:**
+  - `restrict` (no shell, pty or forwarding) plus a forced command that accepts only `deploy <tag> <40-hex sha> <sha256 digest>`, `rollback` or `status`, each validated by regex.
+  - It only ever runs scripts fetched from this repository at the given commit.
+  - `authorized_keys` is root-owned, so the `deploy` user can't loosen it.
+- **The `deploy` user is in the `docker` group, which is root-equivalent on that host.** The forced command is what limits the CI key. A leaked CI key could still deploy any commit or tag of this public repo, so protect the `production` environment, and add required reviewers for extra safety.
+- **The VM's SSH host key is pinned** in `DEPLOY_SSH_KNOWN_HOSTS` (`StrictHostKeyChecking yes`).
+- **The frontend is not deployed yet.** It has no login and proxies every visitor through one shared API key.
+
+## 8. Teardown
+
+1. Terminate the instance in the Oracle console. Choose to delete the boot volume too; that deletes all data.
+2. Delete the VCN.
+3. Delete the DuckDNS subdomain.
+4. Delete the GHCR package.
+5. Delete the `production` environment in GitHub.

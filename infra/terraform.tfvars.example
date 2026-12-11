@@ -1,7 +1,0 @@
-# Copy to terraform.tfvars (gitignored) and edit.
-region        = "us-east-1"
-instance_type = "t3.medium"
-ssh_cidr      = "203.0.113.7/32" # your IP: curl -s https://checkip.amazonaws.com
-ssh_key_name  = ""               # existing key pair, or "" to use SSM Session Manager only
-github_repo   = "shrivastava0820/Hybrid-Rag"
-# create_github_oidc_provider = false  # if the account already has GitHub's OIDC provider

@@ -1,31 +1,38 @@
 name: Deploy
 
 # Release = push a tag like v1.2.3 on a commit that already passed CI on main.
+#   1. wait for green CI on that commit
+#   2. build the API image natively for amd64 and arm64, push to GHCR by digest
+#   3. merge both into one multi-arch tag ghcr.io/<owner>/hybrid-rag-api:<tag>
+#   4. SSH to the VM (key restricted to deploy/ssh-entry.sh), deploy pinned by digest
+#   5. check https://<domain>/health from outside; roll back if it fails
+#
+# Everything here is free for a public repository: GitHub-hosted runners
+# (including ubuntu-24.04-arm), GHCR for public packages, the GITHUB_TOKEN.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: read
-  id-token: write # GitHub OIDC -> AWS STS (no long-lived AWS keys)
-  actions: read   # to look up the CI run for this commit
+  actions: read # to look up the CI run for this commit
 
 concurrency:
   group: deploy-production
   cancel-in-progress: false
 
 env:
-  AWS_REGION: ${{ vars.AWS_REGION }}
-  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
-  EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
-  PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
-  IMAGE_TAG: ${{ github.ref_name }}
+  TAG: ${{ github.ref_name }}
 
 jobs:
   ci-gate:
     name: require green CI for this commit
     runs-on: ubuntu-latest
     steps:
+      - name: Check tag format
+        run: |
+          # Must match what deploy/ssh-entry.sh accepts (also a valid image tag).
+          [[ "$TAG" =~ ^v[0-9A-Za-z._-]{1,64}$ ]] || { echo "::error::Tag '$TAG' is not deployable"; exit 1; }
       - name: Wait for CI (ci.yml) on ${{ github.sha }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,87 +56,146 @@ jobs:
           done
           echo "::error::Timed out waiting for CI"; exit 1
 
-  build-push:
-    name: build + push image to ECR
+  build:
+    name: build ${{ matrix.arch }}
     needs: ci-gate
-    runs-on: ubuntu-latest
-    environment: production
-    outputs:
-      image: ${{ steps.meta.outputs.image }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm # native Arm runner: no QEMU emulation
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-      - id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
-      - id: meta
-        run: echo "image=${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+      - name: Image name (GHCR needs lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hybrid-rag-api" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v3
-      - name: Build and push ${{ steps.meta.outputs.image }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push linux/${{ matrix.arch }} by digest
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
-          tags: ${{ steps.meta.outputs.image }}
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,scope=api,mode=max
-
-  deploy:
-    name: deploy to EC2 via SSM
-    needs: build-push
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - uses: aws-actions/configure-aws-credentials@v4
+          platforms: linux/${{ matrix.arch }}
+          # Links the package to this repo (needed to make it public / inherit access).
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.TAG }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=api-${{ matrix.arch }}
+          cache-to: type=gha,scope=api-${{ matrix.arch }},mode=max
+      - name: Save digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v4
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          name: digests-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Run deploy.sh on the instance
-        id: deploy
+  merge:
+    name: publish multi-arch tag
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.manifest.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Create ghcr.io/<owner>/hybrid-rag-api:${{ env.TAG }}
+        id: manifest
         run: |
           set -euo pipefail
-          # The instance fetches deploy/ at this exact commit (public repo), then
-          # deploy.sh pulls the image, waits for health, and rolls back itself on failure.
-          script=$(cat <<EOF
-          set -euo pipefail
-          REL=/opt/hybrid-rag/releases/${GITHUB_SHA}
-          mkdir -p "\$REL/nginx"
-          BASE=https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/deploy
-          for f in docker-compose.prod.yml deploy.sh nginx/default.conf.template; do
-            curl -fsSL --retry 3 "\$BASE/\$f" -o "\$REL/\$f"
-          done
-          bash "\$REL/deploy.sh" deploy "${IMAGE_TAG}"
-          EOF
-          )
-          jq -n --arg s "$script" '{commands: [$s], executionTimeout: ["1200"]}' > params.json
-          cmd_id=$(aws ssm send-command \
-            --instance-ids "$EC2_INSTANCE_ID" \
-            --document-name AWS-RunShellScript \
-            --comment "deploy ${IMAGE_TAG}" \
-            --parameters file://params.json \
-            --query Command.CommandId --output text)
-          echo "SSM command: $cmd_id"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hybrid-rag-api"
+          sources=()
+          for d in digests/*; do sources+=("$IMAGE@sha256:$(basename "$d")"); done
+          [ "${#sources[@]}" -eq 2 ] || { echo "::error::expected 2 platform digests, got ${#sources[@]}"; exit 1; }
+          docker buildx imagetools create -t "$IMAGE:$TAG" "${sources[@]}"
+          docker buildx imagetools inspect "$IMAGE:$TAG"
+          platforms="$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' |
+                       jq -r '[.manifests[].platform | select(.os == "linux") | .architecture] | sort | join(",")')"
+          [ "$platforms" = "amd64,arm64" ] || { echo "::error::platforms are '$platforms'"; exit 1; }
+          digest="$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published $IMAGE:$TAG@$digest ($platforms)"
 
-          # Poll ourselves: the CLI waiter gives up after ~100s, image pulls take longer.
-          for _ in $(seq 1 130); do
-            sleep 10
-            status=$(aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$EC2_INSTANCE_ID" \
-                       --query Status --output text 2>/dev/null || echo Pending)
-            case "$status" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
-          done
-          aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$EC2_INSTANCE_ID" \
-            --query '[StandardOutputContent, StandardErrorContent]' --output text | tail -n 80
-          echo "SSM status: $status"
-          [ "$status" = "Success" ]
+  deploy:
+    name: deploy to the VM over SSH
+    needs: merge
+    runs-on: ubuntu-latest
+    environment: production # holds DEPLOY_SSH_KEY; restrict it to v* tags
+    timeout-minutes: 30
+    env:
+      DOMAIN: ${{ vars.DEPLOY_DOMAIN }}
+      DIGEST: ${{ needs.merge.outputs.digest }}
+    steps:
+      - name: Configure SSH (pinned host key, no TOFU)
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [ -n "$DOMAIN" ] && [ -n "$SSH_KEY" ] && [ -n "$KNOWN_HOSTS" ] ||
+            { echo "::error::Set DEPLOY_DOMAIN, DEPLOY_SSH_KNOWN_HOSTS (vars) and DEPLOY_SSH_KEY (secret) on the production environment"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host deploy-target
+            HostName $DOMAIN
+            User deploy
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            HostKeyAlias $DOMAIN
+            ServerAliveInterval 30
+            ConnectTimeout 20
+          EOF
+
+      - name: Run deploy on the VM
+        id: deploy
+        # The VM's forced command fetches deploy/ at this exact commit and runs
+        # deploy.sh, which pulls the image, waits for health, and rolls back
+        # itself if the new release is unhealthy.
+        run: |
+          # Expanded here on purpose; ssh-entry.sh re-validates every argument.
+          # shellcheck disable=SC2029
+          ssh deploy-target "deploy $TAG $GITHUB_SHA $DIGEST"
 
       - name: Public health check
         id: health
         run: |
           curl -fsS --max-time 10 --retry 12 --retry-delay 10 --retry-all-errors \
-            "${PUBLIC_BASE_URL%/}/health" | tee health.json
+            "https://$DOMAIN/health" | tee health.json
           jq -e '.status == "ok"' health.json >/dev/null
 
       # deploy.sh already rolls back if the on-host checks fail (deploy step fails).
@@ -137,20 +203,10 @@ jobs:
       - name: Roll back to previous release
         if: failure() && steps.deploy.outcome == 'success' && steps.health.outcome == 'failure'
         run: |
-          # state/current = "<tag> <release-dir>" of the release that just went live.
-          # Single quotes on purpose: $(...) must expand on the instance, not here.
-          # shellcheck disable=SC2016
-          rb='bash "$(cut -d" " -f2 /opt/hybrid-rag/state/current)/deploy.sh" rollback'
-          jq -n --arg s "$rb" '{commands: [$s]}' > rb.json
-          cmd_id=$(aws ssm send-command --instance-ids "$EC2_INSTANCE_ID" --document-name AWS-RunShellScript \
-            --comment "rollback from ${IMAGE_TAG}" --parameters file://rb.json --query Command.CommandId --output text)
-          for _ in $(seq 1 90); do
-            sleep 10
-            status=$(aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$EC2_INSTANCE_ID" \
-                       --query Status --output text 2>/dev/null || echo Pending)
-            case "$status" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
-          done
-          aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$EC2_INSTANCE_ID" \
-            --query StandardOutputContent --output text | tail -n 40
-          echo "::error::Deploy of ${IMAGE_TAG} failed the public health check; rollback status: $status"
+          ssh deploy-target rollback || { echo "::error::Rollback after failed public health check ALSO failed"; exit 1; }
+          echo "::error::Deploy of $TAG failed the public health check; rolled back to the previous release"
           exit 1
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

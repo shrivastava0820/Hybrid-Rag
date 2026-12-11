@@ -141,7 +141,9 @@ def enforce_rate_limit(api_key: ApiKey, response: Response) -> None:
 # users together.
 
 LLM_WINDOW_SECONDS = 60
+LLM_DAY_SECONDS = 24 * 60 * 60
 GLOBAL_LLM_BUCKET = "llm:global"
+GLOBAL_LLM_DAY_BUCKET = "llm:global:day"
 
 
 def llm_call_budget(api_key_id: int | None) -> Callable[[], None]:
@@ -164,5 +166,12 @@ def llm_call_budget(api_key_id: int | None) -> Callable[[], None]:
             allowed, _, retry_after = limiter.allow(GLOBAL_LLM_BUCKET, global_cap, LLM_WINDOW_SECONDS)
             if not allowed:
                 raise llm.LLMRateLimitedError("global LLM call limit reached", retry_after, scope="global")
+        # Checked last: once the day is used up nothing gets through anyway, so a
+        # minute slot spent on a refused call costs nothing.
+        daily_cap = config.LLM_GLOBAL_MAX_CALLS_PER_DAY
+        if daily_cap > 0:
+            allowed, _, retry_after = limiter.allow(GLOBAL_LLM_DAY_BUCKET, daily_cap, LLM_DAY_SECONDS)
+            if not allowed:
+                raise llm.LLMRateLimitedError("daily LLM call limit reached", retry_after, scope="daily")
 
     return _reserve
