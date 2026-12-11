@@ -1,11 +1,11 @@
 """Per-key rate limiting (in-memory sliding window with optional Redis backend)."""
 
 from collections import defaultdict, deque
+from collections.abc import Callable
 import math
 import secrets
 import threading
 import time
-from typing import Callable
 
 from fastapi import HTTPException, Response, status
 

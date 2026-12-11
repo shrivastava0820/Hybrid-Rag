@@ -25,6 +25,12 @@ def _backend_headers() -> dict[str, str]:
     return {"X-API-Key": api_key} if api_key else {}
 
 
+@app.get("/health")
+def health():
+    """Liveness for the container HEALTHCHECK (the backend has its own /health)."""
+    return jsonify({"status": "ok"})
+
+
 @app.get("/")
 def index():
     return render_template("index.html")

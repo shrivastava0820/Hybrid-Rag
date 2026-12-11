@@ -7,8 +7,8 @@ HTTP.
 
 from contextlib import asynccontextmanager
 import logging
-import sys
 from pathlib import Path
+import sys
 from typing import Literal
 
 # src/ modules import each other with bare names (e.g. `from config import
@@ -19,28 +19,39 @@ from typing import Literal
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from collections.abc import Iterator
+from contextlib import nullcontext
 import json
+import re
 import time
+import uuid
 
-from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, field_validator
 from pypdf.errors import PdfReadError
+from sqlalchemy import text
 
-import config
 from auth import require_scope
 import chat_log
+import config
+from config import DEFAULT_TOP_K
+import db
 from db import ApiKey, init_db
 import generation
 import index_sync
 import ingest_pipeline
 import llm
+import observability
+from observability import timed
 import rate_limit
 import retrieval
-from config import DEFAULT_TOP_K
+import vectorstore
 
-
+observability.setup_logging(config.LOG_LEVEL)
+require_ingest = require_scope("ingest")
+require_ask = require_scope("ask")
 logger = logging.getLogger("rag")
 
 LLM_UNAVAILABLE_MESSAGE = (
@@ -100,16 +111,91 @@ async def lifespan(_app: FastAPI):
     # serves exactly the same sparse results as before.
     indexed = index_sync.rebuild()
     logger.info("BM25 index rebuilt from database: %d chunks", indexed)
+    # Create the Qdrant collection up front: otherwise /ask before the first
+    # ingest fails with "collection not found" (500).
+    try:
+        vectorstore.ensure_collection(vectorstore.get_client())
+    except Exception as exc:  # noqa: BLE001 - /health reports Qdrant problems
+        logger.warning("Could not ensure Qdrant collection at startup (%s)", type(exc).__name__)
     yield
 
 
 app = FastAPI(title="RAG Service", lifespan=lifespan)
 
+_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+@app.middleware("http")
+async def observe_requests(request: Request, call_next):
+    """Request ID propagation, one structured access-log line, HTTP metrics."""
+    incoming = request.headers.get("x-request-id", "")
+    request_id = incoming if _REQUEST_ID_RE.fullmatch(incoming) else uuid.uuid4().hex
+    token = observability.request_id_var.set(request_id)
+    start = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    except Exception:
+        observability.ERRORS.labels(type="unhandled_exception").inc()
+        logger.exception("unhandled error")
+        raise
+    finally:
+        elapsed = time.perf_counter() - start
+        route = getattr(request.scope.get("route"), "path", "unmatched")
+        observability.HTTP_REQUESTS.labels(method=request.method, route=route, status=str(status)).inc()
+        observability.HTTP_LATENCY.labels(method=request.method, route=route).observe(elapsed)
+        if status >= 500:
+            observability.ERRORS.labels(type="http_5xx").inc()
+        logger.info(
+            "request",
+            extra={"method": request.method, "route": route, "status": status,
+                   "duration_ms": round(elapsed * 1000, 2)},
+        )
+        observability.request_id_var.reset(token)
+
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    """Basic liveness check placeholder."""
-    return {"status": "ok"}
+def health(response: Response) -> dict:
+    """Readiness: checks the database and Qdrant; reports LLM config without secrets.
+
+    Returns 200 when every dependency answers, 503 otherwise (used by the
+    Docker HEALTHCHECK). The Gemini key is reported only as a boolean.
+    """
+    checks: dict[str, str] = {}
+    try:
+        with db.get_engine().connect() as conn:
+            conn.execute(text("SELECT 1"))
+        checks["database"] = "ok"
+    except Exception as exc:  # noqa: BLE001 - any failure means "not ready"
+        logger.warning("health: database check failed (%s)", type(exc).__name__)
+        checks["database"] = "error"
+    try:
+        vectorstore.get_client().get_collections()
+        checks["qdrant"] = "ok"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("health: qdrant check failed (%s)", type(exc).__name__)
+        checks["qdrant"] = "error"
+
+    healthy = all(value == "ok" for value in checks.values())
+    response.status_code = 200 if healthy else 503
+    return {
+        "status": "ok" if healthy else "degraded",
+        "checks": checks,
+        "llm": {
+            "provider": config.LLM_PROVIDER,
+            "gemini_key_configured": bool(config.GEMINI_API_KEY),
+            "gemini_model_configured": bool(config.GEMINI_MODEL),
+        },
+    }
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    """Prometheus metrics. Serve on an internal network only; it is unauthenticated."""
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 class SourceChunk(BaseModel):
@@ -151,6 +237,8 @@ class AskResponse(BaseModel):
     answer: str
     sources: list[SourceChunk]
     retrieval_mode: str
+    # Per-stage latency in ms: dense, bm25, fusion, rerank (hybrid only), llm, total.
+    timings_ms: dict[str, float]
 
 
 class IngestResponse(BaseModel):
@@ -180,7 +268,7 @@ async def _read_upload_with_limit(file: UploadFile, max_bytes: int) -> bytes:
 @app.post("/ingest", response_model=IngestResponse)
 async def ingest(
     file: UploadFile = File(...),
-    api_key: ApiKey = Depends(require_scope("ingest")),
+    api_key: ApiKey = Depends(require_ingest),
 ) -> IngestResponse:
     raw_name = file.filename or ""
     safe_name = Path(raw_name).name
@@ -232,6 +320,7 @@ def _llm_unavailable(exc: Exception) -> HTTPException:
     # Provider error messages are written to never contain the API key, and
     # only a generic message reaches the client.
     logger.warning("LLM unavailable: %s", exc)
+    observability.ERRORS.labels(type="llm_unavailable").inc()
     return HTTPException(
         status_code=503,
         detail=LLM_UNAVAILABLE_MESSAGE,
@@ -241,6 +330,7 @@ def _llm_unavailable(exc: Exception) -> HTTPException:
 
 def _llm_rate_limited(exc: llm.LLMRateLimitedError) -> HTTPException:
     logger.info("LLM call refused by budget (%s scope)", exc.scope)
+    observability.ERRORS.labels(type=f"llm_rate_limited_{exc.scope}").inc()
     detail = LLM_KEY_LIMIT_MESSAGE if exc.scope == "key" else LLM_GLOBAL_LIMIT_MESSAGE
     return HTTPException(status_code=429, detail=detail, headers={"Retry-After": str(exc.retry_after)})
 
@@ -281,18 +371,21 @@ class _ChatLogger:
 )
 def ask(
     request: AskRequest,
-    api_key: ApiKey = Depends(require_scope("ask")),
+    api_key: ApiKey = Depends(require_ask),
 ) -> AskResponse:
     log = _ChatLogger(request, api_key, streamed=False)
+    timings = observability.start_timings()
     chunks = _retrieve(request, api_key.owner_id)
     log.source_ids = [chunk["chunk_id"] for chunk in chunks]
 
     try:
-        answer = generation.generate_answer(
-            request.question,
-            chunks,
-            on_request=rate_limit.llm_call_budget(api_key.id),
-        )
+        # Only time "llm" when a call is actually made (no chunks -> no call).
+        with timed("llm") if chunks else nullcontext():
+            answer = generation.generate_answer(
+                request.question,
+                chunks,
+                on_request=rate_limit.llm_call_budget(api_key.id),
+            )
     except llm.LLMRateLimitedError as exc:
         log.write("llm_rate_limited")
         raise _llm_rate_limited(exc) from None
@@ -301,10 +394,12 @@ def ask(
         raise _llm_unavailable(exc) from None
 
     log.write("ok", answer)
+    timings["total"] = round((time.perf_counter() - log.started) * 1000, 2)
     return AskResponse(
         answer=answer,
         sources=[SourceChunk(**chunk) for chunk in chunks],
         retrieval_mode=request.mode,
+        timings_ms=timings,
     )
 
 
@@ -323,7 +418,7 @@ def _sse(event: str, data: dict) -> str:
 def ask_stream(
     request: AskRequest,
     response: Response,
-    api_key: ApiKey = Depends(require_scope("ask")),
+    api_key: ApiKey = Depends(require_ask),
 ) -> StreamingResponse:
     """Stream the answer as Server-Sent Events.
 
@@ -336,10 +431,12 @@ def ask_stream(
     before streaming starts, the endpoint returns a normal 503 / 429.
     """
     log = _ChatLogger(request, api_key, streamed=True)
+    timings = observability.start_timings()
     chunks = _retrieve(request, api_key.owner_id)
     log.source_ids = [chunk["chunk_id"] for chunk in chunks]
     sources = [SourceChunk(**chunk).model_dump() for chunk in chunks]
 
+    llm_started = time.perf_counter()
     try:
         fragments = generation.stream_answer(
             request.question,
@@ -372,7 +469,10 @@ def ask_stream(
             yield _sse("error", {"message": LLM_UNAVAILABLE_MESSAGE})
             return
         log.write("ok", "".join(parts))
-        yield _sse("done", {})
+        if chunks:
+            observability.observe_stage("llm", time.perf_counter() - llm_started, timings)
+        timings["total"] = round((time.perf_counter() - log.started) * 1000, 2)
+        yield _sse("done", {"timings_ms": timings})
 
     # Returning a Response directly skips FastAPI's merge of dependency-set
     # headers, so carry the rate-limit headers over explicitly.

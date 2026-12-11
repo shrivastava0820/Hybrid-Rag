@@ -24,6 +24,7 @@ def _float_env(name: str, default: float) -> float:
 
 # --- Environment ---
 APP_ENV = os.getenv("APP_ENV", "development")
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
 # --- Chunking (Step 1) ---
 CHUNK_SIZE_TOKENS = _int_env("CHUNK_SIZE_TOKENS", 400)

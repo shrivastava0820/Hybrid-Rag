@@ -1,11 +1,11 @@
 """API-key authentication, hashing, scope verification, and CLI management."""
 
 import argparse
+from collections.abc import Callable
 import hashlib
 import hmac
 import re
 import secrets
-from typing import Callable
 
 from fastapi import Depends, Header, HTTPException, Response, status
 from sqlalchemy.orm import Session

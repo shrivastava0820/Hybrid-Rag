@@ -33,7 +33,7 @@ def rerank(query: str, chunks: list[dict], top_k: int, model: CrossEncoder | Non
     scores = model.predict(pairs)
 
     reranked = sorted(
-        ({**chunk, "rerank_score": float(score)} for chunk, score in zip(chunks, scores)),
+        ({**chunk, "rerank_score": float(score)} for chunk, score in zip(chunks, scores, strict=True)),
         key=lambda chunk: chunk["rerank_score"],
         reverse=True,
     )

@@ -6,12 +6,12 @@ search, payload filtering, upsert and delete are the real implementation.
 
 import pytest
 
+from conftest import FakeEmbedder
 import index_sync
 import retrieval
 import sparse
 import store
 import vectorstore
-from conftest import FakeEmbedder
 
 ALICE = [
     ("alice:git.pdf_1_0", 1, "Git stores snapshots of the project, not file diffs."),

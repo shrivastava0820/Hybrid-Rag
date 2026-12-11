@@ -20,9 +20,9 @@ import re
 import sys
 import types
 
+from fastapi.testclient import TestClient
 import numpy as np
 import pytest
-from fastapi.testclient import TestClient
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = REPO_ROOT / "src"
@@ -46,6 +46,7 @@ if importlib.util.find_spec("sentence_transformers") is None:
 
 from qdrant_client import QdrantClient  # noqa: E402
 
+from auth import create_api_key  # noqa: E402
 import config  # noqa: E402
 import db  # noqa: E402
 import embeddings  # noqa: E402
@@ -57,7 +58,6 @@ import reranker  # noqa: E402
 import retrieval  # noqa: E402
 import sparse  # noqa: E402
 import vectorstore  # noqa: E402
-from auth import create_api_key  # noqa: E402
 
 FAKE_DIM = 64
 _TOKEN = re.compile(r"[a-z0-9]+")

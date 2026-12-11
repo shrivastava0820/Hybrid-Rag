@@ -100,8 +100,9 @@ def test_stream_endpoint_returns_429_before_streaming_when_budget_exhausted(
 
 
 def test_budget_refusal_is_recorded_in_chat_logs(client, make_key, monkeypatch, with_chunks):
-    import db
     from sqlalchemy import select
+
+    import db
 
     monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 1)
     llm.set_provider(llm.MockProvider())

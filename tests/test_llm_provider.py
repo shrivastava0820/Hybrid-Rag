@@ -16,7 +16,8 @@ import retrieval
 
 FAKE_KEY = "AIza-test-key-MUST-NOT-LEAK"
 CHUNKS = [
-    {"chunk_id": "alice:git.pdf_3_0", "source": "git.pdf", "page_number": 3, "text": "Git stores snapshots, not diffs."},
+    {"chunk_id": "alice:git.pdf_3_0", "source": "git.pdf", "page_number": 3,
+     "text": "Git stores snapshots, not diffs."},
     {"chunk_id": "alice:git.pdf_4_1", "source": "git.pdf", "page_number": 4, "text": "Branches are movable pointers."},
 ]
 
@@ -220,7 +221,9 @@ def test_ask_stream_emits_sources_tokens_done(client, make_key, stub_retrieval):
     assert events[0][1]["retrieval_mode"] == "vector"
     tokens = [data["text"] for name, data in events if name == "token"]
     assert "".join(tokens) == "Git stores snapshots [alice:git.pdf_3_0]."
-    assert events[-1] == ("done", {})
+    assert events[-1][0] == "done"
+    # retrieval is stubbed in this test, so only the LLM stage is timed
+    assert set(events[-1][1]["timings_ms"]) == {"llm", "total"}
 
 
 def test_ask_stream_returns_503_when_provider_fails_before_streaming(client, make_key, stub_retrieval):

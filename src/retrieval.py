@@ -9,6 +9,7 @@ RRF fusion, and cross-encoder reranking on top of that same dense path.
 from config import DEFAULT_TOP_K, FUSION_CANDIDATE_POOL, RERANK_TOP_N, RRF_K
 from embeddings import load_embedding_model
 import fusion
+from observability import timed
 import reranker
 import sparse
 import vectorstore
@@ -33,10 +34,10 @@ def retrieve_vector(
     owner_id: str | None = None,
 ) -> list[dict]:
     """query -> embed -> Qdrant top-k nearest neighbor search -> ranked chunks."""
-    model = get_model()
-    query_embedding = model.encode(query, convert_to_numpy=True)
-
-    return vectorstore.search(query_embedding, top_k=top_k, client=client, owner_id=owner_id)
+    with timed("dense"):
+        model = get_model()
+        query_embedding = model.encode(query, convert_to_numpy=True)
+        return vectorstore.search(query_embedding, top_k=top_k, client=client, owner_id=owner_id)
 
 
 def retrieve_hybrid(
@@ -56,8 +57,11 @@ def retrieve_hybrid(
     final number of chunks returned after reranking.
     """
     dense_results = retrieve_vector(query, top_k=fusion_pool, client=client, owner_id=owner_id)
-    sparse_results = sparse.search(query, top_k=fusion_pool, owner_id=owner_id)
+    with timed("bm25"):
+        sparse_results = sparse.search(query, top_k=fusion_pool, owner_id=owner_id)
 
-    fused = fusion.reciprocal_rank_fusion([dense_results, sparse_results], k=rrf_k)
+    with timed("fusion"):
+        fused = fusion.reciprocal_rank_fusion([dense_results, sparse_results], k=rrf_k)
 
-    return reranker.rerank(query, fused[:rerank_top_n], top_k=top_k)
+    with timed("rerank"):
+        return reranker.rerank(query, fused[:rerank_top_n], top_k=top_k)

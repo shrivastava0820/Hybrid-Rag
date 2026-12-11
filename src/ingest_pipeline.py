@@ -16,12 +16,12 @@ import argparse
 import hashlib
 from pathlib import Path
 
+from config import DATA_DIR
 import embeddings
 import index_sync
+from ingestion import chunk_page, parse_pdf
 import store
 import vectorstore
-from config import DATA_DIR
-from ingestion import chunk_page, parse_pdf
 
 
 class EmptyDocumentError(ValueError):

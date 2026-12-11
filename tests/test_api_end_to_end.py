@@ -14,11 +14,11 @@ import db
 import index_sync
 import llm
 import main
+from pdf_factory import make_pdf
 import retrieval
 import sparse
 import store
 import vectorstore
-from pdf_factory import make_pdf
 
 GIT_PDF = make_pdf(
     [
@@ -87,7 +87,7 @@ def test_ask_vector_and_hybrid_return_grounded_sources(client, make_key):
     assert "A branch is a lightweight movable pointer" in mock.prompts[1]
 
     logs = _chat_logs()
-    assert [(l.mode, l.status, l.streamed) for l in logs] == [("vector", "ok", False), ("hybrid", "ok", False)]
+    assert [(row.mode, row.status, row.streamed) for row in logs] == [("vector", "ok", False), ("hybrid", "ok", False)]
     assert logs[1].source_chunk_ids[0] == "alice:git.pdf_2_0"
     assert logs[1].answer.startswith("A branch")
 

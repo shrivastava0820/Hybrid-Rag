@@ -26,6 +26,7 @@ import time
 import requests
 
 import config
+import observability
 
 logger = logging.getLogger("rag.llm")
 
@@ -162,11 +163,12 @@ class GeminiProvider(LLMProvider):
     # --- public API -------------------------------------------------------
 
     def generate(self, prompt: str, on_request: RequestHook | None = None) -> str:
-        response = self._with_fallback(prompt, stream=False, on_request=on_request)
+        response, model = self._with_fallback(prompt, stream=False, on_request=on_request)
         try:
             data = response.json()
-        except ValueError as exc:
+        except ValueError:
             raise LLMUnavailableError("Gemini returned a non-JSON response") from None
+        self._record_usage(model, data)
         text = self._extract_text(data)
         if not text.strip():
             raise LLMUnavailableError(self._empty_reason(data))
@@ -175,17 +177,19 @@ class GeminiProvider(LLMProvider):
     def stream(self, prompt: str, on_request: RequestHook | None = None) -> Iterator[str]:
         # Connect (with retries/fallback) eagerly so connection-time failures
         # raise here, before the caller has started an HTTP response.
-        response = self._with_fallback(prompt, stream=True, on_request=on_request)
-        return self._iter_sse(response)
+        response, model = self._with_fallback(prompt, stream=True, on_request=on_request)
+        return self._iter_sse(response, model)
 
     # --- internals ----------------------------------------------------------
 
     def _with_fallback(self, prompt: str, stream: bool, on_request: RequestHook | None = None):
-        models = [self.model] + ([self.fallback_model] if self.fallback_model and self.fallback_model != self.model else [])
+        models = [self.model]
+        if self.fallback_model and self.fallback_model != self.model:
+            models.append(self.fallback_model)
         last: _HttpFailure | None = None
         for index, model in enumerate(models):
             try:
-                return self._request_with_retries(model, prompt, stream, on_request)
+                return self._request_with_retries(model, prompt, stream, on_request), model
             except _HttpFailure as failure:
                 last = failure
                 has_next = index + 1 < len(models)
@@ -209,7 +213,9 @@ class GeminiProvider(LLMProvider):
                 response = self._http.post(url, headers=headers, json=body, timeout=self.timeout, stream=stream)
             except (requests.Timeout, requests.ConnectionError) as exc:
                 failure = _HttpFailure(None)
-                logger.warning("Gemini network error (%s) on model %s, attempt %d", type(exc).__name__, model, attempt + 1)
+                logger.warning(
+                    "Gemini network error (%s) on model %s, attempt %d", type(exc).__name__, model, attempt + 1
+                )
             except requests.RequestException as exc:
                 logger.warning("Gemini request error (%s) on model %s", type(exc).__name__, model)
                 raise _HttpFailure(None) from None
@@ -217,6 +223,8 @@ class GeminiProvider(LLMProvider):
                 if response.status_code < 400:
                     return response
                 failure = _HttpFailure(response.status_code, quota=self._is_quota_error(response))
+                if response.status_code == 429:
+                    observability.GEMINI_429.labels(model=model).inc()
                 _close(response)
                 logger.warning("Gemini HTTP %d on model %s, attempt %d", response.status_code, model, attempt + 1)
                 if response.status_code not in RETRYABLE_STATUS:
@@ -245,6 +253,18 @@ class GeminiProvider(LLMProvider):
         return "quota" in message or "quotafailure" in details
 
     @staticmethod
+    def _record_usage(model: str, data) -> None:
+        usage = data.get("usageMetadata") if isinstance(data, dict) else None
+        if not isinstance(usage, dict):
+            return
+        observability.record_llm_usage(
+            model,
+            usage.get("promptTokenCount"),
+            usage.get("candidatesTokenCount"),
+            usage.get("totalTokenCount"),
+        )
+
+    @staticmethod
     def _extract_text(data) -> str:
         try:
             parts = data["candidates"][0]["content"]["parts"]
@@ -261,8 +281,9 @@ class GeminiProvider(LLMProvider):
                 reason = (data["candidates"][0] or {}).get("finishReason")
         return f"Gemini returned no answer (reason={reason})"
 
-    def _iter_sse(self, response) -> Iterator[str]:
+    def _iter_sse(self, response, model: str) -> Iterator[str]:
         produced = False
+        last_data = None
         try:
             for line in response.iter_lines(decode_unicode=True):
                 if not line or not line.startswith("data:"):
@@ -274,6 +295,7 @@ class GeminiProvider(LLMProvider):
                     data = json.loads(payload)
                 except ValueError:
                     continue
+                last_data = data  # the final SSE event carries cumulative usageMetadata
                 text = self._extract_text(data)
                 if text:
                     produced = True
@@ -283,6 +305,8 @@ class GeminiProvider(LLMProvider):
             raise LLMUnavailableError("Gemini stream interrupted") from None
         finally:
             _close(response)
+        if last_data is not None:
+            self._record_usage(model, last_data)
         if not produced:
             raise LLMUnavailableError("Gemini returned no answer")
 

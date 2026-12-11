@@ -27,6 +27,7 @@ services:
       - "8000:8000"
     environment:
       - APP_ENV=${APP_ENV:-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - QDRANT_URL=http://qdrant:6333
       - QDRANT_COLLECTION=${QDRANT_COLLECTION:-rag_chunks}
       - QDRANT_API_KEY=${QDRANT_API_KEY:-}
@@ -63,12 +64,10 @@ services:
       qdrant:
         condition: service_started
     volumes:
-      # Uploaded source PDFs persist on the host across restarts.
-      - ./data:/app/data
-      # Embedding/reranker model weights are large downloads on first use;
-      # caching them in a named volume avoids re-downloading on every
-      # container recreate.
-      - hf_cache:/root/.cache/huggingface
+      # Uploaded source PDFs. A named volume (not a host bind mount) so the
+      # non-root app user (uid 10001) owns it. Model weights are baked into
+      # the image, so no model cache volume is needed.
+      - uploads:/app/data
 
   frontend:
     build: ./frontend
@@ -81,9 +80,10 @@ services:
       - BACKEND_API_KEY=${BACKEND_API_KEY:-}
       - FRONTEND_DEBUG=false
     depends_on:
-      - app
+      app:
+        condition: service_healthy
 
 volumes:
   pg_data:
   qdrant_storage:
-  hf_cache:
+  uploads:

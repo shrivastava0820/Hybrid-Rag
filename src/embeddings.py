@@ -60,7 +60,7 @@ def embed_chunks(chunks: list[dict], model: SentenceTransformer) -> list[dict]:
         convert_to_numpy=True,
     )
 
-    for chunk, embedding in zip(chunks, embeddings):
+    for chunk, embedding in zip(chunks, embeddings, strict=True):
         chunk["embedding"] = embedding
 
     return chunks

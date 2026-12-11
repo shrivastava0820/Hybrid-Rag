@@ -11,9 +11,10 @@ Production uses Postgres (DATABASE_URL=postgresql+psycopg://...); SQLite
 works for local dev and tests.
 """
 
-from datetime import datetime, timezone
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -44,7 +45,7 @@ MIGRATIONS_DIR = REPO_ROOT / "migrations"
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Base(DeclarativeBase):

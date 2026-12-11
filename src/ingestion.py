@@ -8,8 +8,8 @@ job is to get clean, citable, chunk-sized text out of raw PDFs.
 
 from pathlib import Path
 
-import tiktoken
 from pypdf import PdfReader
+import tiktoken
 
 from config import CHUNK_OVERLAP_TOKENS, CHUNK_SIZE_TOKENS, DATA_DIR
 

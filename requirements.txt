@@ -31,6 +31,7 @@ networkx==3.6.1
 numpy==2.5.1
 packaging==26.2
 portalocker==3.2.0
+prometheus_client==0.26.0
 protobuf==7.35.1
 # Postgres driver (SQLAlchemy URL: postgresql+psycopg://...).
 psycopg[binary]==3.3.10

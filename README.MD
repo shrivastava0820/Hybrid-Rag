@@ -1,5 +1,7 @@
 # Hybrid RAG Document Search System
 
+[![CI](https://github.com/shrivastava0820/Hybrid-Rag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shrivastava0820/Hybrid-Rag/actions/workflows/ci.yml)
+
 A high-performance, containerized hybrid Retrieval-Augmented Generation (RAG) system built with **FastAPI**, **Qdrant**, **BM25**, **Reciprocal Rank Fusion (RRF)**, and **BGE Cross-Encoder Reranking**. 
 
 This system provides a full end-to-end pipeline for document ingestion, multi-stage retrieval, LLM-powered generation, and interactive search via a Flask frontend web interface.
@@ -270,15 +272,47 @@ Documents, chunks, API keys and chat logs live in Postgres; vectors live in Qdra
 
 ## 🧪 Running Evaluations
 
-To run the retrieval benchmark across both vector and hybrid modes:
+The eval scores **retrieval only**: recall@5 and MRR over the 15 questions in `eval/eval_set.json`, for both vector and hybrid modes. It needs no LLM and no secrets.
 
 ```bash
-HRAG_API_KEY=<your key> python eval/run_eval.py --mode hybrid
+# In-process (what CI runs): ingests data/*.pdf into a throwaway SQLite DB +
+# in-memory Qdrant, uses the real BGE models, and gates on eval/thresholds.json.
+python eval/run_eval.py --mode all --check-thresholds
+
+# Against a running API (PDFs already ingested for that key's owner):
+python eval/run_eval.py --base-url http://127.0.0.1:8000 --api-key <key> --owner-prefix <owner_id>
 ```
 
-The eval only scores retrieval. To run it without spending Gemini quota (or while Gemini is down, which makes `/ask` return 503), start the backend with `LLM_PROVIDER=mock`.
+Results are written to `eval/eval_results.json` and `eval/eval_results.md`. CI fails if any metric drops below `eval/thresholds.json`.
 
-Results will be output to `eval/eval_results.json` and summarized in `eval/eval_results.md`.
+---
+
+## 🔄 CI
+
+`.github/workflows/ci.yml` runs on every push and pull request to `main`:
+
+1. **ruff**: `ruff check` (lint; formatting is not enforced).
+2. **pytest + coverage**: fails below 85% coverage of `main.py` and `src/`.
+3. **retrieval eval**: runs in parallel with the tests; no LLM and no secrets.
+4. **docker build**: builds the API and frontend images; nothing is pushed.
+
+pip downloads, the BGE models and the tiktoken encoding are cached between runs.
+
+---
+
+## 📈 Observability
+
+- **Logs**: one JSON object per line on stdout, each carrying the request's `request_id`. An incoming `X-Request-ID` header is reused if it is safe; otherwise a new ID is generated. Either way it is echoed back in the response.
+- **`GET /metrics`** (Prometheus; unauthenticated, so keep it on an internal network):
+  - `rag_http_requests_total{method,route,status}`
+  - `rag_http_request_duration_seconds`
+  - `rag_stage_duration_seconds{stage=dense|bm25|fusion|rerank|llm}`
+  - `rag_errors_total{type}`
+  - `rag_gemini_429_total{model}`
+  - `rag_llm_tokens_total{model,kind}`
+  - `rag_llm_tokens_per_call{kind}`
+- **Per-request timings**: `/ask` returns `timings_ms`, for example `{"dense": 12.1, "bm25": 0.8, "fusion": 0.1, "rerank": 95.3, "llm": 840.2, "total": 951.0}`. `/ask/stream` puts the same object in its `done` event.
+- **`GET /health`**: returns 200 only when both the database and Qdrant answer, and 503 otherwise. It reports `gemini_key_configured` as a boolean and never includes the key itself. The Docker `HEALTHCHECK` uses this endpoint.
 
 ---
 

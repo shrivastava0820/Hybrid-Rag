@@ -12,9 +12,11 @@ import retrieval
 
 
 def test_health_is_public(client):
-    res = client.get("/health")
+    res = client.get("/health")  # no X-API-Key
     assert res.status_code == 200
-    assert res.json() == {"status": "ok"}
+    body = res.json()
+    assert body["status"] == "ok"
+    assert body["checks"] == {"database": "ok", "qdrant": "ok"}
 
 
 def test_api_keys_are_stored_hashed_in_db(make_key):
