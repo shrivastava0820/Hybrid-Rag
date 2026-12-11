@@ -1,4 +1,19 @@
 services:
+  postgres:
+    image: postgres:17
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-rag}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      - POSTGRES_DB=${POSTGRES_DB:-rag}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    # Not published to the host: only the app talks to it on the compose network.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   qdrant:
     image: qdrant/qdrant:v1.16.1
     ports:
@@ -11,12 +26,18 @@ services:
     ports:
       - "8000:8000"
     environment:
+      - APP_ENV=${APP_ENV:-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - QDRANT_URL=http://qdrant:6333
       - QDRANT_COLLECTION=${QDRANT_COLLECTION:-rag_chunks}
-      # Ollama runs on the host, not in this compose stack (see README) --
-      # host.docker.internal reaches it from inside the app container.
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2}
+      - QDRANT_API_KEY=${QDRANT_API_KEY:-}
+      - LLM_PROVIDER=${LLM_PROVIDER:-gemini}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-}
+      - GEMINI_FALLBACK_MODEL=${GEMINI_FALLBACK_MODEL:-}
+      - GEMINI_CONNECT_TIMEOUT_SECONDS=${GEMINI_CONNECT_TIMEOUT_SECONDS:-10}
+      - GEMINI_TIMEOUT_SECONDS=${GEMINI_TIMEOUT_SECONDS:-60}
+      - GEMINI_MAX_RETRIES=${GEMINI_MAX_RETRIES:-3}
       - EMBEDDING_MODEL_NAME=${EMBEDDING_MODEL_NAME:-BAAI/bge-small-en-v1.5}
       - CHUNK_SIZE_TOKENS=${CHUNK_SIZE_TOKENS:-400}
       - CHUNK_OVERLAP_TOKENS=${CHUNK_OVERLAP_TOKENS:-50}
@@ -24,19 +45,30 @@ services:
       - RRF_K=${RRF_K:-60}
       - FUSION_CANDIDATE_POOL=${FUSION_CANDIDATE_POOL:-30}
       - RERANK_TOP_N=${RERANK_TOP_N:-20}
+      # Documents, chunks, API keys and chat logs live in Postgres; the app
+      # runs `alembic upgrade head` on startup (DB_AUTO_MIGRATE=true).
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-rag}
+      - DB_AUTO_MIGRATE=${DB_AUTO_MIGRATE:-true}
+      - API_KEY_HASH_SECRET=${API_KEY_HASH_SECRET:?API_KEY_HASH_SECRET must be set}
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-60}
+      - RATE_LIMIT_WINDOW_SECONDS=${RATE_LIMIT_WINDOW_SECONDS:-60}
+      - REDIS_URL=${REDIS_URL:-}
+      - LLM_GLOBAL_MAX_CALLS_PER_MINUTE=${LLM_GLOBAL_MAX_CALLS_PER_MINUTE:-10}
+      - LLM_PER_KEY_MAX_CALLS_PER_MINUTE=${LLM_PER_KEY_MAX_CALLS_PER_MINUTE:-5}
+      - LLM_GLOBAL_MAX_CALLS_PER_DAY=${LLM_GLOBAL_MAX_CALLS_PER_DAY:-0}
+      - MAX_UPLOAD_SIZE_BYTES=${MAX_UPLOAD_SIZE_BYTES:-20971520}
+      - MAX_QUESTION_LENGTH=${MAX_QUESTION_LENGTH:-1000}
+      - MAX_TOP_K=${MAX_TOP_K:-20}
     depends_on:
-      - qdrant
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
     volumes:
-      # Chunk store + source PDFs persist on the host across restarts.
-      - ./data:/app/data
-      # Embedding/reranker model weights are large downloads on first use;
-      # caching them in a named volume avoids re-downloading on every
-      # container recreate.
-      - hf_cache:/root/.cache/huggingface
-    extra_hosts:
-      # Makes host.docker.internal resolve on native Linux Docker Engine too
-      # (Docker Desktop on Windows/Mac already supports it natively).
-      - "host.docker.internal:host-gateway"
+      # Uploaded source PDFs. A named volume (not a host bind mount) so the
+      # non-root app user (uid 10001) owns it. Model weights are baked into
+      # the image, so no model cache volume is needed.
+      - uploads:/app/data
 
   frontend:
     build: ./frontend
@@ -46,10 +78,17 @@ services:
       # Reaches the FastAPI service by its compose service name, not
       # localhost -- these are separate containers on the compose network.
       - BACKEND_URL=http://app:8000
+      # Users sign in with their own API key; this only protects the session cookie.
+      - FRONTEND_SECRET_KEY=${FRONTEND_SECRET_KEY:?set FRONTEND_SECRET_KEY in .env (32+ random characters)}
+      - APP_ENV=${APP_ENV:-production}
+      # Browsers accept Secure cookies on http://localhost; set false to use another host over plain http.
+      - FRONTEND_COOKIE_SECURE=${FRONTEND_COOKIE_SECURE:-true}
       - FRONTEND_DEBUG=false
     depends_on:
-      - app
+      app:
+        condition: service_healthy
 
 volumes:
+  pg_data:
   qdrant_storage:
-  hf_cache:
+  uploads:

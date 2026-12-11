@@ -1,0 +1,258 @@
+name: Deploy
+
+# Release = push a tag like v1.2.3 on a commit that already passed CI on main.
+#   1. wait for green CI on that commit
+#   2. build the API and frontend images (linux/amd64) and push them to GHCR
+#   3. start the Azure VM if it is deallocated (OIDC login, no stored Azure secret)
+#   4. SSH to the VM (key restricted to deploy/ssh-entry.sh), deploy both images pinned by digest
+#   5. check https://<domain>/health from outside; roll back if it fails
+#   6. deallocate the VM again if it was deallocated before (unless VM_KEEP_RUNNING=true)
+#
+# production environment (Settings > Environments, deployment tags: v*):
+#   secrets   SSH_HOST (the VM's DNS name), SSH_USER, SSH_PRIVATE_KEY (CI-only ed25519 key)
+#   variables SSH_KNOWN_HOSTS (recommended: pins the VM host key)
+#             AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (to start/stop the VM;
+#             without them the VM must already be running)
+#             AZURE_RESOURCE_GROUP (default hybrid-rag-rg), AZURE_VM_NAME (default hybrid-rag-vm)
+#             VM_KEEP_RUNNING ("true" leaves a VM this workflow started running)
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  actions: read # to look up the CI run for this commit
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  ci-gate:
+    name: require green CI for this commit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check tag format
+        run: |
+          # Must match what deploy/ssh-entry.sh accepts (also a valid image tag).
+          [[ "$TAG" =~ ^v[0-9A-Za-z._-]{1,64}$ ]] || { echo "::error::Tag '$TAG' is not deployable"; exit 1; }
+      - name: Wait for CI (ci.yml) on ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # CI runs on pushes to main; the tagged commit must be one of those.
+          for attempt in $(seq 1 60); do
+            runs="$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+                    --json status,conclusion,event,url --limit 20)"
+            if jq -e 'any(.[]; .status == "completed" and .conclusion == "success")' <<<"$runs" >/dev/null; then
+              echo "CI passed: $(jq -r 'map(select(.conclusion == "success"))[0].url' <<<"$runs")"
+              exit 0
+            fi
+            if jq -e 'length > 0 and all(.[]; .status == "completed")' <<<"$runs" >/dev/null; then
+              echo "::error::CI did not pass for $GITHUB_SHA"; jq . <<<"$runs"; exit 1
+            fi
+            if [ "$attempt" -ge 10 ] && jq -e 'length == 0' <<<"$runs" >/dev/null; then
+              echo "::error::No CI run found for $GITHUB_SHA. Tag a commit that was pushed to main."; exit 1
+            fi
+            echo "CI not finished yet (attempt $attempt/60); waiting 30s"
+            sleep 30
+          done
+          echo "::error::Timed out waiting for CI"; exit 1
+
+  build:
+    name: build ${{ matrix.image }} (amd64)
+    needs: ci-gate
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - image: api
+            context: .
+          - image: frontend
+            context: frontend
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name (GHCR needs lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hybrid-rag-${{ matrix.image }}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push ${{ matrix.image }}:${{ env.TAG }}
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          # Links the package to this repo (needed to make it public / inherit access).
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.TAG }}
+          cache-from: type=gha,scope=${{ matrix.image }}-amd64
+          cache-to: type=gha,scope=${{ matrix.image }}-amd64,mode=max
+      - name: Save digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::bad digest '$DIGEST'"; exit 1; }
+          mkdir -p digests && echo "$DIGEST" > "digests/${{ matrix.image }}"
+          echo "Pushed $IMAGE:$TAG@$DIGEST"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.image }}
+          path: digests/
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    name: deploy to the Azure VM over SSH
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production # holds the SSH secrets; restrict it to v* tags
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write # Azure OIDC login (no stored Azure credential)
+    env:
+      DOMAIN: ${{ secrets.SSH_HOST }}
+      AZ_ENABLED: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP || 'hybrid-rag-rg' }}
+      VM: ${{ vars.AZURE_VM_NAME || 'hybrid-rag-vm' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: digests
+          pattern: digest-*
+          merge-multiple: true
+      - name: Read image digests
+        run: |
+          for name in api frontend; do
+            d="$(cat "digests/$name")"
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::bad $name digest"; exit 1; }
+            echo "${name^^}_DIGEST=$d" >> "$GITHUB_ENV"
+          done
+
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [ -n "$DOMAIN" ] && [ -n "$SSH_USER" ] && [ -n "$SSH_KEY" ] ||
+            { echo "::error::Set SSH_HOST, SSH_USER and SSH_PRIVATE_KEY on the production environment"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+            strict=yes
+          else
+            # Without a pinned key the first connection of each run trusts whatever answers.
+            echo "::warning::SSH_KNOWN_HOSTS is not set: the VM's host key is not verified. bootstrap.sh prints the value to set."
+            : > ~/.ssh/known_hosts
+            strict=accept-new
+          fi
+          cat > ~/.ssh/config <<EOF
+          Host deploy-target
+            HostName $DOMAIN
+            User $SSH_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking $strict
+            UserKnownHostsFile ~/.ssh/known_hosts
+            HostKeyAlias $DOMAIN
+            ServerAliveInterval 30
+            ConnectTimeout 15
+          EOF
+
+      - name: Azure login (OIDC)
+        if: env.AZ_ENABLED == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Start the VM if it is deallocated
+        id: power
+        if: env.AZ_ENABLED == 'true'
+        run: |
+          set -euo pipefail
+          state="$(az vm get-instance-view -g "$RG" -n "$VM" \
+                    --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv)"
+          echo "VM power state: $state"
+          echo "initial=$state" >> "$GITHUB_OUTPUT"
+          if [ "$state" != "PowerState/running" ]; then
+            echo "starting $VM"
+            az vm start -g "$RG" -n "$VM" -o none
+            echo "started=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Wait for SSH, then for the running release's /health
+        run: |
+          set -uo pipefail
+          # ssh exits 255 when it can't connect; ssh-entry exits 2 if nothing is deployed yet.
+          for attempt in $(seq 1 40); do
+            ssh deploy-target status > status.txt 2>&1; rc=$?
+            [ "$rc" -ne 255 ] && break
+            echo "SSH not reachable yet (attempt $attempt/40)"; sleep 10
+          done
+          [ "$rc" -ne 255 ] || { cat status.txt; echo "::error::cannot reach $DOMAIN over SSH"; exit 1; }
+          cat status.txt
+          if [ "$rc" -eq 0 ]; then
+            # A release is installed: it restarts on boot. Wait for it so the deploy
+            # starts from a healthy stack (and rollback has something to return to).
+            curl -fsS --max-time 10 --retry 30 --retry-delay 10 --retry-all-errors \
+              "https://$DOMAIN/health" -o /dev/null && echo "current release is healthy" ||
+              echo "::warning::current release did not become healthy; deploying anyway"
+          fi
+
+      - name: Run deploy on the VM
+        id: deploy
+        # The VM's forced command fetches deploy/ at this exact commit and runs
+        # deploy.sh, which pulls the images, waits for health, and rolls back
+        # itself if the new release is unhealthy.
+        run: |
+          # Expanded here on purpose; ssh-entry.sh re-validates every argument.
+          # shellcheck disable=SC2029
+          ssh deploy-target "deploy $TAG $GITHUB_SHA $API_DIGEST $FRONTEND_DIGEST"
+
+      - name: Public health check
+        id: health
+        run: |
+          curl -fsS --max-time 10 --retry 12 --retry-delay 10 --retry-all-errors \
+            "https://$DOMAIN/health" | tee health.json
+          jq -e '.status == "ok"' health.json >/dev/null
+
+      # deploy.sh already rolls back if the on-host checks fail (deploy step fails).
+      # This covers the case where the host was happy but the public endpoint isn't.
+      - name: Roll back to previous release
+        if: failure() && steps.deploy.outcome == 'success' && steps.health.outcome == 'failure'
+        run: |
+          ssh deploy-target rollback || { echo "::error::Rollback after failed public health check ALSO failed"; exit 1; }
+          echo "::error::Deploy of $TAG failed the public health check; rolled back to the previous release"
+          exit 1
+
+      - name: Deallocate the VM again (it was off before this run)
+        if: always() && steps.power.outputs.started == 'true' && vars.VM_KEEP_RUNNING != 'true'
+        run: |
+          # deallocate (not stop): a stopped-but-allocated VM is still billed for compute.
+          az vm deallocate -g "$RG" -n "$VM" -o none
+          echo "::notice::$VM deallocated again. Start it with scripts/vm-start.sh when you need it."
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

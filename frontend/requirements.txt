@@ -1,3 +1,6 @@
 flask==3.1.2
 requests==2.34.2
 python-dotenv==1.2.2
+gunicorn==27.0.1
+# Encrypts the API key held in the session cookie.
+cryptography==51.0.1

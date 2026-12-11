@@ -1,0 +1,25 @@
+target-version = "py312"
+line-length = 120
+extend-exclude = [".venv", "migrations/script.py.mako"]
+
+[lint]
+# pycodestyle, pyflakes, isort, bugbear, pyupgrade
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[lint.per-file-ignores]
+# main.py / env.py / tests put src/ on sys.path before importing app modules.
+"main.py" = ["E402"]
+"migrations/env.py" = ["E402"]
+"tests/*" = ["E402"]
+
+[lint.isort]
+force-sort-within-sections = true
+known-first-party = [
+  "auth", "chat_log", "config", "db", "embeddings", "fusion", "generation", "index_sync",
+  "ingest_pipeline", "ingestion", "llm", "observability", "rate_limit", "reranker", "retrieval",
+  "sparse", "store", "vectorstore", "conftest", "pdf_factory", "test_llm_provider", "run_eval",
+]
+
+[lint.flake8-bugbear]
+# FastAPI dependency markers are meant to be called in defaults.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Header"]

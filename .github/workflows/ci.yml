@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  TORCH_VERSION: "2.13.0"
+  TORCH_INDEX: https://download.pytorch.org/whl/cpu
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.cache/tiktoken
+
+jobs:
+  lint:
+    name: ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install "$(grep '^ruff==' requirements-dev.txt)"
+      - run: ruff check --output-format=github .
+
+  test:
+    name: pytest + coverage
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            frontend/requirements.txt
+      - name: Install dependencies (CPU-only torch)
+        run: |
+          pip install --index-url "$TORCH_INDEX" "torch==$TORCH_VERSION"
+          pip install -r requirements.txt -r requirements-dev.txt -r frontend/requirements.txt
+      - name: Cache tiktoken encoding
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TIKTOKEN_CACHE_DIR }}
+          key: tiktoken-cl100k_base-v1
+      # Tests use fake embedder/reranker models, an in-memory Qdrant and
+      # MockProvider: no model downloads, no Gemini calls, no secrets.
+      - name: pytest
+        run: pytest --cov --cov-report=term --cov-report=xml --cov-fail-under=85
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  eval:
+    name: retrieval eval (no LLM)
+    needs: lint
+    runs-on: ubuntu-latest
+    env:
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies (CPU-only torch)
+        run: |
+          pip install --index-url "$TORCH_INDEX" "torch==$TORCH_VERSION"
+          pip install -r requirements.txt
+      - name: Cache BGE models + tiktoken encoding
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.HF_HOME }}
+            ${{ env.TIKTOKEN_CACHE_DIR }}
+          # Bump when EMBEDDING_MODEL_NAME / RERANKER_MODEL_NAME change.
+          key: models-bge-small-en-v1.5-bge-reranker-base-v1
+      # In-process: ingests data/*.pdf into SQLite + in-memory Qdrant and calls
+      # retrieval directly. Fails if recall@5 or MRR drops below eval/thresholds.json.
+      - name: Run retrieval eval
+        run: python eval/run_eval.py --mode all --top-k 5 --check-thresholds
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: |
+            eval/eval_results.json
+            eval/eval_results.md
+
+  docker:
+    name: docker build (amd64, no push)
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Layer cache in GitHub Actions cache (same scopes as the deploy workflow);
+      # the model-download stage is independent of requirements.txt, so models
+      # are re-downloaded only when the Dockerfile's model stage changes.
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: hybrid-rag-api:ci
+          cache-from: type=gha,scope=api-amd64
+          cache-to: type=gha,scope=api-amd64,mode=max
+      - name: Smoke-test the API image imports on amd64
+        run: |
+          docker run --rm --entrypoint python hybrid-rag-api:ci -c "import platform, torch, sentence_transformers, qdrant_client, psycopg, main; print(platform.machine(), torch.__version__)"
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          platforms: linux/amd64
+          push: false
+          tags: hybrid-rag-frontend:ci
+          cache-from: type=gha,scope=frontend-amd64
+          cache-to: type=gha,scope=frontend-amd64,mode=max

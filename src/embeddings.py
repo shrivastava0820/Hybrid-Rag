@@ -8,10 +8,12 @@ module's only job is text-in, vectors-out.
 
 from sentence_transformers import SentenceTransformer
 
+from config import EMBEDDING_MODEL_NAME
+
 # bge-small-en-v1.5 is a small (~130MB), fast, CPU-friendly model that still
 # ranks well on retrieval benchmarks, so it's a good default for a local RAG
 # pipeline where we don't want to depend on a paid embedding API.
-MODEL_NAME = "BAAI/bge-small-en-v1.5"
+MODEL_NAME = EMBEDDING_MODEL_NAME
 
 # Batch size for model.encode() calls. Exposed as a module constant so both
 # embed_chunks() and any callers/tests can reference the same default.
@@ -58,7 +60,7 @@ def embed_chunks(chunks: list[dict], model: SentenceTransformer) -> list[dict]:
         convert_to_numpy=True,
     )
 
-    for chunk, embedding in zip(chunks, embeddings):
+    for chunk, embedding in zip(chunks, embeddings, strict=True):
         chunk["embedding"] = embedding
 
     return chunks

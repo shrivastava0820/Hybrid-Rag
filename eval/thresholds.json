@@ -1,0 +1,5 @@
+{
+  "_comment": "CI fails if any metric drops below these. Measured 2026-12-11 with BAAI/bge-small-en-v1.5 + BAAI/bge-reranker-base on 15 questions: vector recall@5=0.8667 MRR=0.7389; hybrid recall@5=1.0000 MRR=0.9667. Thresholds allow ~1 question of slack.",
+  "vector": {"recall@5": 0.80, "mrr": 0.70},
+  "hybrid": {"recall@5": 0.93, "mrr": 0.90}
+}

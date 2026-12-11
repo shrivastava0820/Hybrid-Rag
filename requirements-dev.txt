@@ -1,0 +1,6 @@
+# Test/dev tooling. Install with: pip install -r requirements.txt -r requirements-dev.txt
+# Tests replace the embedding/reranker models with deterministic fakes, so no
+# model weights are downloaded (torch is still installed via requirements.txt).
+pytest==9.2.0
+pytest-cov==7.1.0
+ruff==0.17.7

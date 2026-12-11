@@ -22,6 +22,10 @@ def _float_env(name: str, default: float) -> float:
     return float(os.getenv(name, str(default)))
 
 
+# --- Environment ---
+APP_ENV = os.getenv("APP_ENV", "development")
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+
 # --- Chunking (Step 1) ---
 CHUNK_SIZE_TOKENS = _int_env("CHUNK_SIZE_TOKENS", 400)
 CHUNK_OVERLAP_TOKENS = _int_env("CHUNK_OVERLAP_TOKENS", 50)
@@ -44,13 +48,59 @@ RERANKER_MODEL_NAME = os.getenv("RERANKER_MODEL_NAME", "BAAI/bge-reranker-base")
 # --- Qdrant vector store (Step 2) ---
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "rag_chunks")
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY", "")
 
 # --- Generation LLM (Step 3) ---
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
-OLLAMA_TIMEOUT_SECONDS = _float_env("OLLAMA_TIMEOUT_SECONDS", 60.0)
+# LLM_PROVIDER selects the backend: "gemini" (Google Gemini API) or "mock"
+# (offline canned answers, for tests/local dev). Model names are config only.
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "")
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "")
+GEMINI_BASE_URL = os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
+GEMINI_CONNECT_TIMEOUT_SECONDS = _float_env("GEMINI_CONNECT_TIMEOUT_SECONDS", 10.0)
+GEMINI_TIMEOUT_SECONDS = _float_env("GEMINI_TIMEOUT_SECONDS", 60.0)  # read timeout
+GEMINI_MAX_RETRIES = _int_env("GEMINI_MAX_RETRIES", 3)
+GEMINI_BACKOFF_BASE_SECONDS = _float_env("GEMINI_BACKOFF_BASE_SECONDS", 0.5)
+GEMINI_BACKOFF_MAX_SECONDS = _float_env("GEMINI_BACKOFF_MAX_SECONDS", 8.0)
 
-# --- Shared chunk store (Step 1) ---
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-PROCESSED_DIR = DATA_DIR / "processed"
-CHUNKS_PATH = PROCESSED_DIR / "chunks.json"
+# --- Uploaded PDFs (chunks themselves live in the database) ---
+DATA_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).resolve().parent.parent / "data")))
+
+# --- Auth & Database ---
+# Postgres in docker-compose / production, e.g.
+#   postgresql+psycopg://rag:<password>@postgres:5432/rag
+# Defaults to a local SQLite file for quick local dev.
+DATABASE_URL = os.getenv("DATABASE_URL") or f"sqlite:///{(DATA_DIR / 'rag.db').as_posix()}"
+# Run `alembic upgrade head` on app startup. Disable when migrations run as a
+# separate deploy step (e.g. several workers/containers starting at once).
+DB_AUTO_MIGRATE = os.getenv("DB_AUTO_MIGRATE", "true").strip().lower() == "true"
+API_KEY_HASH_SECRET = os.getenv("API_KEY_HASH_SECRET", "")
+# Placeholder values shipped in .env.example; refused at startup in production.
+KNOWN_PLACEHOLDER_SECRETS = frozenset(
+    {
+        "change-me-to-a-random-32-byte-secret",
+        "local-dev-secret-change-in-production",
+    }
+)
+MIN_SECRET_LENGTH = 32
+
+# --- Rate Limiting ---
+RATE_LIMIT_REQUESTS = _int_env("RATE_LIMIT_REQUESTS", 60)
+RATE_LIMIT_WINDOW_SECONDS = _int_env("RATE_LIMIT_WINDOW_SECONDS", 60)
+REDIS_URL = os.getenv("REDIS_URL", "")
+# Caps on outbound LLM (Gemini) calls per rolling minute; 0 disables a cap.
+# Every HTTP attempt counts (retries + fallback included), so set the global
+# cap at or below your Gemini quota's requests-per-minute.
+LLM_GLOBAL_MAX_CALLS_PER_MINUTE = _int_env("LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 10)
+LLM_PER_KEY_MAX_CALLS_PER_MINUTE = _int_env("LLM_PER_KEY_MAX_CALLS_PER_MINUTE", 5)
+# Rolling 24h cap on all outbound LLM calls (0 disables). Gemini's free tier
+# also has a requests-per-day quota; staying under it turns "quota exhausted"
+# into a clear 429 instead of failed calls. In-memory state resets when the
+# app restarts (Redis keeps it), so this is a guard rail, not an accounting system.
+LLM_GLOBAL_MAX_CALLS_PER_DAY = _int_env("LLM_GLOBAL_MAX_CALLS_PER_DAY", 0)
+
+# --- Input Validation ---
+MAX_UPLOAD_SIZE_BYTES = _int_env("MAX_UPLOAD_SIZE_BYTES", 20 * 1024 * 1024)
+MAX_QUESTION_LENGTH = _int_env("MAX_QUESTION_LENGTH", 1000)
+MAX_TOP_K = _int_env("MAX_TOP_K", 20)

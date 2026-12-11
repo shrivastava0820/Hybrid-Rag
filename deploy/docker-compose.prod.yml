@@ -1,0 +1,129 @@
+# Production stack for the single Azure VM (Standard_B2als_v2: 2 vCPU, 4 GiB, x64).
+# Driven by deploy/deploy.sh with two env files:
+#   ~/app/.env                 secrets + settings, only on the VM (mode 600)
+#   ~/app/state/release.env    API_IMAGE / FRONTEND_IMAGE (ghcr.io/...:<tag>@sha256:<digest>)
+#                              and APP_DIR, written by deploy.sh
+#
+#   nginx (80/443, TLS via Let's Encrypt) -> frontend (Flask UI, "/")  -> app
+#                                          -> app (FastAPI API routes) -> postgres, qdrant
+#   certbot renews certificates; nginx reloads every 6h to pick them up.
+#
+# Only nginx publishes ports. /metrics is blocked at nginx.
+# Users sign in to the UI with their own API key; there is no shared key.
+# Every service restarts on boot (restart: unless-stopped), so starting a
+# deallocated VM brings the last deployed release back by itself.
+
+name: hybrid-rag
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in ~/app/.env}
+      POSTGRES_DB: rag
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    logging: *logging
+
+  qdrant:
+    image: qdrant/qdrant:v1.16.1
+    restart: unless-stopped
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    mem_limit: 768m
+    logging: *logging
+
+  app:
+    image: ${API_IMAGE:?API_IMAGE is set by deploy.sh}
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: INFO
+      DATABASE_URL: postgresql+psycopg://rag:${POSTGRES_PASSWORD}@postgres:5432/rag
+      DB_AUTO_MIGRATE: "true"
+      QDRANT_URL: http://qdrant:6333
+      LLM_PROVIDER: gemini
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in ~/app/.env}
+      GEMINI_MODEL: ${GEMINI_MODEL:?set GEMINI_MODEL in ~/app/.env}
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-}
+      API_KEY_HASH_SECRET: ${API_KEY_HASH_SECRET:?set API_KEY_HASH_SECRET in ~/app/.env}
+      # Keep these under the Gemini free tier (every retry counts as a call).
+      LLM_GLOBAL_MAX_CALLS_PER_MINUTE: ${LLM_GLOBAL_MAX_CALLS_PER_MINUTE:-8}
+      LLM_PER_KEY_MAX_CALLS_PER_MINUTE: ${LLM_PER_KEY_MAX_CALLS_PER_MINUTE:-4}
+      LLM_GLOBAL_MAX_CALLS_PER_DAY: ${LLM_GLOBAL_MAX_CALLS_PER_DAY:-200}
+      RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-60}
+    volumes:
+      - uploads:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    # Healthcheck comes from the image (GET /health -> database + Qdrant).
+    # Measured: ~490 MiB idle cold, ~1 GiB after the first query (embedder +
+    # reranker loaded). The VM has 4 GiB + 2 GiB swap (bootstrap.sh).
+    mem_limit: 2048m
+    logging: *logging
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?FRONTEND_IMAGE is set by deploy.sh}
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      BACKEND_URL: http://app:8000
+      FRONTEND_SECRET_KEY: ${FRONTEND_SECRET_KEY:?set FRONTEND_SECRET_KEY in ~/app/.env}
+    depends_on:
+      app:
+        condition: service_healthy
+    # Healthcheck comes from the image (GET /health on :5000).
+    mem_limit: 256m
+    logging: *logging
+
+  nginx:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in ~/app/.env}
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${APP_DIR:?APP_DIR is set by deploy.sh}/letsencrypt:/etc/letsencrypt:ro
+      - ${APP_DIR:?APP_DIR is set by deploy.sh}/certbot-www:/var/www/certbot:ro
+    # Reload every 6h so renewed certificates are picked up without downtime.
+    command: ["/bin/sh", "-c", "while :; do sleep 6h; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+    depends_on:
+      - app
+      - frontend
+    mem_limit: 128m
+    logging: *logging
+
+  certbot:
+    image: certbot/certbot:v4.0.0
+    restart: unless-stopped
+    volumes:
+      - ${APP_DIR:?APP_DIR is set by deploy.sh}/letsencrypt:/etc/letsencrypt
+      - ${APP_DIR:?APP_DIR is set by deploy.sh}/certbot-www:/var/www/certbot
+    entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"]
+    mem_limit: 128m
+    logging: *logging
+
+volumes:
+  pg_data:
+  qdrant_storage:
+  uploads:

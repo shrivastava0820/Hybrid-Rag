@@ -1,5 +1,7 @@
 # Hybrid RAG Document Search System
 
+[![CI](https://github.com/shrivastava0820/Hybrid-Rag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shrivastava0820/Hybrid-Rag/actions/workflows/ci.yml)
+
 A high-performance, containerized hybrid Retrieval-Augmented Generation (RAG) system built with **FastAPI**, **Qdrant**, **BM25**, **Reciprocal Rank Fusion (RRF)**, and **BGE Cross-Encoder Reranking**. 
 
 This system provides a full end-to-end pipeline for document ingestion, multi-stage retrieval, LLM-powered generation, and interactive search via a Flask frontend web interface.
@@ -15,7 +17,7 @@ This system provides a full end-to-end pipeline for document ingestion, multi-st
   - **Cross-Encoder Reranking**: Fine-grained relevance scoring of top candidates using `BAAI/bge-reranker-base`.
 - **Evaluated & Benchmarked**: Includes an evaluation framework to compare vector-only vs. hybrid retrieval performance on target datasets.
 - **FastAPI REST Service**: Clean, typed endpoints for document ingestion (`/ingest`) and question answering (`/ask`).
-- **Interactive Flask Frontend**: Clean web interface to upload PDFs, run queries, toggle retrieval modes, and view chunk-level metadata and scores.
+- **Interactive Flask Frontend**: Each user signs in with their own API key, uploads PDFs, and gets answers streamed token by token, with chunk-level sources, scores and per-stage timings. Errors keep their real status (rate limit, quota, unavailable).
 - **Dockerized Architecture**: Pre-configured `docker-compose` setup linking FastAPI, Qdrant, and Flask.
 
 ---
@@ -71,7 +73,7 @@ Evaluated on test query benchmarks to measure retrieval hit-rate:
                            v
               +-------------------------+
               |  LLM Generation         |
-              |  (Ollama / Llama 3.2)   |
+              |  (Google Gemini API)    |
               +-------------------------+
 ```
 
@@ -91,14 +93,21 @@ Evaluated on test query benchmarks to measure retrieval hit-rate:
    ```bash
    cp .env.example .env
    ```
+   Then set at least `API_KEY_HASH_SECRET`, `POSTGRES_PASSWORD`, `FRONTEND_SECRET_KEY`, `GEMINI_API_KEY` and `GEMINI_MODEL` (generate secrets with `openssl rand -hex 32`).
 
-3. **Start the containers**:
+3. **Start the containers** (Postgres, Qdrant, API, frontend):
    ```bash
-   docker-compose up --build
+   docker compose up --build
+   ```
+   The API runs `alembic upgrade head` on startup and rebuilds the BM25 index from Postgres.
+
+4. **Create an API key** (printed once):
+   ```bash
+   docker compose exec app python src/auth.py create --owner alice
    ```
 
-4. **Access the services**:
-   - **Frontend UI**: [http://localhost:5000](http://localhost:5000)
+5. **Access the services**:
+   - **Frontend UI**: [http://localhost:5000](http://localhost:5000). Sign in with the key from step 4.
    - **FastAPI API Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
    - **Qdrant Dashboard**: [http://localhost:6333/dashboard](http://localhost:6333/dashboard)
 
@@ -109,7 +118,7 @@ Evaluated on test query benchmarks to measure retrieval hit-rate:
 #### Prerequisites
 - Python 3.10+
 - Running instance of Qdrant (e.g. `docker run -p 6333:6333 qdrant/qdrant`)
-- Ollama running locally (for generation)
+- A Google Gemini API key (`GEMINI_API_KEY`) and model id (`GEMINI_MODEL`) for answer generation
 
 #### 1. Backend Setup
 ```bash
@@ -128,13 +137,28 @@ uvicorn main:app --reload --port 8000
 ```bash
 cd frontend
 pip install -r requirements.txt
-python app.py
+# The session cookie is Secure by default; browsers accept that on http://localhost.
+FRONTEND_SECRET_KEY=$(openssl rand -hex 32) APP_ENV=development python app.py
 ```
 Open [http://localhost:5000](http://localhost:5000) in your browser.
 
 ---
 
 ## 📡 API Reference
+
+### Authentication
+Every `/ingest` and `/ask` request must send an `X-API-Key` header. Keys are stored only as HMAC-SHA256 hashes and are scoped to an `owner_id`; each owner only ever retrieves their own documents (Qdrant and BM25 both filter by `owner_id`).
+
+```bash
+python src/auth.py create --owner alice            # prints the raw key once
+python src/auth.py revoke --id 1
+```
+
+`GET /me` returns the key's `owner_id`, `name`, `key_prefix` and `scopes`. The frontend uses it to check a key at sign-in.
+
+Responses: `401` missing/invalid key, `403` inactive key or missing scope, `429` per-key request limit, or per-key / global LLM-call cap, exceeded (with `Retry-After`), `503` the LLM provider is unavailable (friendly message, `Retry-After`).
+
+Answers are grounded: the model is told to answer only from the retrieved chunks, cite chunk ids in square brackets (e.g. `[alice:guide.pdf_12_0]`), and reply `not found in the documents` when the chunks don't support an answer.
 
 ### `POST /ingest`
 Uploads and processes a PDF file into chunks, populating both Qdrant and the BM25 index.
@@ -177,6 +201,29 @@ Queries the system using either vector-only or hybrid mode.
   }
   ```
 
+### `POST /ask/stream` (Server-Sent Events)
+Same request body and auth as `/ask`; the answer is streamed as `text/event-stream`:
+
+```text
+event: sources
+data: {"sources": [...], "retrieval_mode": "hybrid"}
+
+event: token
+data: {"text": "Git stores snapshots "}
+
+event: token
+data: {"text": "[alice:guide.pdf_12_0]."}
+
+event: done
+data: {}
+```
+
+If Gemini is unavailable before streaming starts, the endpoint returns a normal `503`. If it fails mid-stream, an `event: error` with a friendly `message` replaces `done`.
+
+```bash
+curl -N -X POST http://localhost:8000/ask/stream   -H "X-API-Key: $HRAG_API_KEY" -H "Content-Type: application/json"   -d '{"question": "What is a git branch?", "mode": "hybrid"}'
+```
+
 ---
 
 ## ⚙️ Configuration Settings
@@ -186,8 +233,23 @@ Key parameters can be configured via environment variables or `.env`:
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `QDRANT_URL` | `http://localhost:6333` | Connection URL for vector store |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama service endpoint |
-| `OLLAMA_MODEL` | `llama3.2` | Model name used for text generation |
+| `LLM_PROVIDER` | `gemini` | `gemini` or `mock` (offline canned answers; tests/dev only) |
+| `GEMINI_API_KEY` | *(none, required)* | Google Gemini API key (sent only in the `x-goog-api-key` header) |
+| `GEMINI_MODEL` | *(none, required)* | Gemini model id used for generation |
+| `GEMINI_FALLBACK_MODEL` | *(empty)* | Model used automatically on quota / rate-limit errors |
+| `GEMINI_CONNECT_TIMEOUT_SECONDS` / `GEMINI_TIMEOUT_SECONDS` | `10` / `60` | Connect / read timeouts |
+| `GEMINI_MAX_RETRIES` | `3` | Retries on 429/5xx/network errors, exponential backoff |
+| `API_KEY_HASH_SECRET` | *(none, required)* | HMAC secret for hashing API keys (>= 32 chars in production) |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `rag` / *(required)* / `rag` | Postgres credentials (compose builds `DATABASE_URL` from these) |
+| `DATABASE_URL` | SQLite `data/rag.db` outside compose | Documents, chunks, API keys, chat logs (`postgresql+psycopg://...`) |
+| `DB_AUTO_MIGRATE` | `true` | Run `alembic upgrade head` on startup |
+| `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | `60` / `60` | Per-key request limit |
+| `REDIS_URL` | *(empty)* | Optional: share rate-limit state across workers |
+| `LLM_GLOBAL_MAX_CALLS_PER_MINUTE` / `LLM_PER_KEY_MAX_CALLS_PER_MINUTE` | `10` / `5` | Caps on outbound Gemini calls (retries included) so one user can't exhaust the shared quota; `0` disables |
+| `FRONTEND_SECRET_KEY` | *(required in production)* | Frontend: encrypts and signs the session cookie that holds the user's API key (>= 32 chars) |
+| `FRONTEND_SESSION_HOURS` / `FRONTEND_COOKIE_SECURE` | `12` / `true` | Frontend: sign-in lifetime; Secure cookie flag |
+| `LLM_GLOBAL_MAX_CALLS_PER_DAY` | `0` (off) | Rolling 24 h cap on all Gemini calls, to stay under a free-tier daily quota (in-memory: resets on restart unless `REDIS_URL` is set) |
+| `MAX_UPLOAD_SIZE_BYTES` / `MAX_QUESTION_LENGTH` / `MAX_TOP_K` | `20971520` / `1000` / `20` | Input validation limits |
 | `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | Dense embedding model |
 | `CHUNK_SIZE_TOKENS` | `400` | Token length per document chunk |
 | `CHUNK_OVERLAP_TOKENS` | `50` | Overlap length between chunks |
@@ -196,14 +258,71 @@ Key parameters can be configured via environment variables or `.env`:
 
 ---
 
-## 🧪 Running Evaluations
-
-To run the retrieval benchmark across both vector and hybrid modes:
+## ✅ Tests
 
 ```bash
-python eval/run_eval.py
+python -m venv .venv && .venv/Scripts/activate      # Windows; use bin/activate elsewhere
+pip install -r requirements.txt -r requirements-dev.txt
+pytest --cov                                         # coverage of main.py + src/
 ```
-Results will be output to `eval/eval_results.json` and summarized in `eval/eval_results.md`.
+
+Tests use the real tiktoken, rank-bm25, pypdf, SQLAlchemy/Alembic (SQLite) and an in-memory Qdrant. The embedding and reranker models are replaced by deterministic fakes, and the LLM by `MockProvider`. No test calls Gemini.
+
+---
+
+## 💾 Persistence
+
+Documents, chunks, API keys and chat logs live in Postgres; vectors live in Qdrant. Both use named volumes. The BM25 index is rebuilt from Postgres on startup. See [docs/PERSISTENCE.md](docs/PERSISTENCE.md) for the full inventory of state and what survives a restart.
+
+---
+
+## 🧪 Running Evaluations
+
+The eval scores **retrieval only**: recall@5 and MRR over the 15 questions in `eval/eval_set.json`, for both vector and hybrid modes. It needs no LLM and no secrets.
+
+```bash
+# In-process (what CI runs): ingests data/*.pdf into a throwaway SQLite DB +
+# in-memory Qdrant, uses the real BGE models, and gates on eval/thresholds.json.
+python eval/run_eval.py --mode all --check-thresholds
+
+# Against a running API (PDFs already ingested for that key's owner):
+python eval/run_eval.py --base-url http://127.0.0.1:8000 --api-key <key> --owner-prefix <owner_id>
+```
+
+Results are written to `eval/eval_results.json` and `eval/eval_results.md`. CI fails if any metric drops below `eval/thresholds.json`.
+
+---
+
+## 🔄 CI
+
+`.github/workflows/ci.yml` runs on every push and pull request to `main`:
+
+1. **ruff**: `ruff check` (lint; formatting is not enforced).
+2. **pytest + coverage**: fails below 85% coverage of `main.py` and `src/`.
+3. **retrieval eval**: runs in parallel with the tests; no LLM and no secrets.
+4. **docker build**: builds the API and frontend images for linux/amd64 (the production VM's architecture) and smoke-tests that the API image imports; nothing is pushed.
+
+pip downloads, the BGE models and the tiktoken encoding are cached between runs.
+
+## 🚀 Deployment
+
+Pushing a `v*` tag deploys to one Azure VM (Azure for Students credit), with images on GitHub Container Registry, the VM's `*.cloudapp.azure.com` DNS name, Let's Encrypt TLS, health checks and automatic rollback. If the VM is deallocated, the workflow starts it and deallocates it again afterwards. To save credit, keep the VM deallocated and use `scripts/vm-start.sh` / `scripts/vm-stop.sh`. See [docs/DEPLOY.md](docs/DEPLOY.md) for setup and the cost breakdown.
+
+---
+
+## 📈 Observability
+
+- **Logs**: one JSON object per line on stdout, each carrying the request's `request_id`. An incoming `X-Request-ID` header is reused if it is safe; otherwise a new ID is generated. Either way it is echoed back in the response.
+- **`GET /metrics`** (Prometheus; unauthenticated, so keep it on an internal network):
+  - `rag_http_requests_total{method,route,status}`
+  - `rag_http_request_duration_seconds`
+  - `rag_stage_duration_seconds{stage=dense|bm25|fusion|rerank|llm}`
+  - `rag_errors_total{type}`
+  - `rag_gemini_429_total{model}`
+  - `rag_llm_tokens_total{model,kind}`
+  - `rag_llm_tokens_per_call{kind}`
+- **Per-request timings**: `/ask` returns `timings_ms`, for example `{"dense": 12.1, "bm25": 0.8, "fusion": 0.1, "rerank": 95.3, "llm": 840.2, "total": 951.0}`. `/ask/stream` puts the same object in its `done` event.
+- **`GET /health`**: returns 200 only when both the database and Qdrant answer, and 503 otherwise. It reports `gemini_key_configured` as a boolean and never includes the key itself. The Docker `HEALTHCHECK` uses this endpoint.
 
 ---
 

@@ -11,6 +11,11 @@ env/
 # Environment variables
 .env
 
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
 # Distribution / packaging
 build/
 dist/
@@ -31,3 +36,7 @@ Thumbs.db
 
 # Logs
 *.log
+coverage.xml
+
+*.pem
+deploy_key*
