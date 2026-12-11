@@ -17,7 +17,7 @@ This system provides a full end-to-end pipeline for document ingestion, multi-st
   - **Cross-Encoder Reranking**: Fine-grained relevance scoring of top candidates using `BAAI/bge-reranker-base`.
 - **Evaluated & Benchmarked**: Includes an evaluation framework to compare vector-only vs. hybrid retrieval performance on target datasets.
 - **FastAPI REST Service**: Clean, typed endpoints for document ingestion (`/ingest`) and question answering (`/ask`).
-- **Interactive Flask Frontend**: Clean web interface to upload PDFs, run queries, toggle retrieval modes, and view chunk-level metadata and scores.
+- **Interactive Flask Frontend**: Each user signs in with their own API key, uploads PDFs, and gets answers streamed token by token, with chunk-level sources, scores and per-stage timings. Errors keep their real status (rate limit, quota, unavailable).
 - **Dockerized Architecture**: Pre-configured `docker-compose` setup linking FastAPI, Qdrant, and Flask.
 
 ---
@@ -93,7 +93,7 @@ Evaluated on test query benchmarks to measure retrieval hit-rate:
    ```bash
    cp .env.example .env
    ```
-   Then set at least `API_KEY_HASH_SECRET`, `POSTGRES_PASSWORD`, `GEMINI_API_KEY` and `GEMINI_MODEL`.
+   Then set at least `API_KEY_HASH_SECRET`, `POSTGRES_PASSWORD`, `FRONTEND_SECRET_KEY`, `GEMINI_API_KEY` and `GEMINI_MODEL` (generate secrets with `openssl rand -hex 32`).
 
 3. **Start the containers** (Postgres, Qdrant, API, frontend):
    ```bash
@@ -107,7 +107,7 @@ Evaluated on test query benchmarks to measure retrieval hit-rate:
    ```
 
 5. **Access the services**:
-   - **Frontend UI**: [http://localhost:5000](http://localhost:5000)
+   - **Frontend UI**: [http://localhost:5000](http://localhost:5000). Sign in with the key from step 4.
    - **FastAPI API Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
    - **Qdrant Dashboard**: [http://localhost:6333/dashboard](http://localhost:6333/dashboard)
 
@@ -137,7 +137,8 @@ uvicorn main:app --reload --port 8000
 ```bash
 cd frontend
 pip install -r requirements.txt
-python app.py
+# The session cookie is Secure by default; browsers accept that on http://localhost.
+FRONTEND_SECRET_KEY=$(openssl rand -hex 32) APP_ENV=development python app.py
 ```
 Open [http://localhost:5000](http://localhost:5000) in your browser.
 
@@ -152,6 +153,8 @@ Every `/ingest` and `/ask` request must send an `X-API-Key` header. Keys are sto
 python src/auth.py create --owner alice            # prints the raw key once
 python src/auth.py revoke --id 1
 ```
+
+`GET /me` returns the key's `owner_id`, `name`, `key_prefix` and `scopes`. The frontend uses it to check a key at sign-in.
 
 Responses: `401` missing/invalid key, `403` inactive key or missing scope, `429` per-key request limit, or per-key / global LLM-call cap, exceeded (with `Retry-After`), `503` the LLM provider is unavailable (friendly message, `Retry-After`).
 
@@ -243,6 +246,8 @@ Key parameters can be configured via environment variables or `.env`:
 | `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | `60` / `60` | Per-key request limit |
 | `REDIS_URL` | *(empty)* | Optional: share rate-limit state across workers |
 | `LLM_GLOBAL_MAX_CALLS_PER_MINUTE` / `LLM_PER_KEY_MAX_CALLS_PER_MINUTE` | `10` / `5` | Caps on outbound Gemini calls (retries included) so one user can't exhaust the shared quota; `0` disables |
+| `FRONTEND_SECRET_KEY` | *(required in production)* | Frontend: encrypts and signs the session cookie that holds the user's API key (>= 32 chars) |
+| `FRONTEND_SESSION_HOURS` / `FRONTEND_COOKIE_SECURE` | `12` / `true` | Frontend: sign-in lifetime; Secure cookie flag |
 | `LLM_GLOBAL_MAX_CALLS_PER_DAY` | `0` (off) | Rolling 24 h cap on all Gemini calls, to stay under a free-tier daily quota (in-memory: resets on restart unless `REDIS_URL` is set) |
 | `MAX_UPLOAD_SIZE_BYTES` / `MAX_QUESTION_LENGTH` / `MAX_TOP_K` | `20971520` / `1000` / `20` | Input validation limits |
 | `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | Dense embedding model |

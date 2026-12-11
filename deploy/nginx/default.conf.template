@@ -46,14 +46,18 @@ server {
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy no-referrer always;
+    # Set here for every response; drop the copies the frontend also sends.
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header Referrer-Policy;
 
     # /ingest accepts PDFs up to MAX_UPLOAD_SIZE_BYTES (20 MB by default).
     client_max_body_size 25m;
 
-    # Resolve "app" at request time via Docker's DNS, so nginx starts (and keeps
-    # running) even while the app container is being replaced.
+    # Resolve "app"/"frontend" at request time via Docker's DNS, so nginx starts
+    # (and keeps running) even while a container is being replaced.
     resolver 127.0.0.11 valid=10s ipv6=off;
     set $api http://app:8000;
+    set $ui  http://frontend:5000;
 
     proxy_http_version 1.1;
     proxy_set_header Host              $host;
@@ -68,6 +72,8 @@ server {
         return 404;
     }
 
+    # --- JSON API (FastAPI), for scripts and API clients ---------------------
+
     # Server-Sent Events: don't buffer, allow long generations.
     location = /ask/stream {
         proxy_pass $api;
@@ -77,8 +83,23 @@ server {
     }
 
     # /ingest embeds the whole PDF before replying.
-    location / {
+    location ~ ^/(ask|ingest|me|health|openapi\.json|redoc|docs(/oauth2-redirect)?)$ {
         proxy_pass $api;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    # --- Web UI (Flask): everything else ---------------------------------------
+
+    location = /api/ask/stream {
+        proxy_pass $ui;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+    }
+
+    location / {
+        proxy_pass $ui;
         proxy_read_timeout 300s;
         proxy_send_timeout 300s;
     }

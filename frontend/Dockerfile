@@ -25,5 +25,6 @@ EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=4).status == 200 else 1)"]
 
-# Long timeout: /api/ingest proxies uploads that can take minutes to embed.
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "320", "--access-logfile", "-", "app:app"]
+# Threads: each streamed answer holds one for its duration. Long timeout:
+# /api/ingest proxies uploads that can take minutes to embed.
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--worker-class", "gthread", "--threads", "8", "--timeout", "320", "--access-logfile", "-", "app:app"]

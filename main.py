@@ -33,7 +33,7 @@ from pydantic import BaseModel, field_validator
 from pypdf.errors import PdfReadError
 from sqlalchemy import text
 
-from auth import require_scope
+from auth import require_scope, verify_api_key
 import chat_log
 import config
 from config import DEFAULT_TOP_K
@@ -194,6 +194,21 @@ def health(response: Response) -> dict:
             "gemini_model_configured": bool(config.GEMINI_MODEL),
         },
     }
+
+
+class MeResponse(BaseModel):
+    owner_id: str
+    name: str | None
+    key_prefix: str
+    scopes: list[str]
+
+
+@app.get("/me", response_model=MeResponse)
+def me(response: Response, api_key: ApiKey = Depends(verify_api_key)) -> MeResponse:
+    """Who this API key belongs to (used by the frontend to validate a login)."""
+    rate_limit.enforce_rate_limit(api_key, response)
+    scopes = [s.strip() for s in api_key.scopes.split(",") if s.strip()]
+    return MeResponse(owner_id=api_key.owner_id, name=api_key.name, key_prefix=api_key.key_prefix, scopes=scopes)
 
 
 @app.get("/metrics", include_in_schema=False)

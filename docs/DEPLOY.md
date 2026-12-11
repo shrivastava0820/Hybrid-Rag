@@ -1,21 +1,24 @@
 # Deploying Hybrid RAG for $0
 
-One Oracle Cloud **Always Free** Arm VM runs everything with Docker Compose. Images live in **GitHub Container Registry** (public package), the hostname is a free **DuckDNS** subdomain, TLS comes from **Let's Encrypt**, and releases are deployed by **GitHub Actions** over SSH.
+One Oracle Cloud **Always Free** Arm VM runs everything with Docker Compose: the web UI at `https://<name>.duckdns.org/`, and the JSON API (`/ask`, `/ask/stream`, `/ingest`, `/me`, `/health`, `/docs`) on the same domain. Images live in **GitHub Container Registry** (public packages), the hostname is a free **DuckDNS** subdomain, TLS comes from **Let's Encrypt**, and releases are deployed by **GitHub Actions** over SSH.
 
 ```
                   https://<name>.duckdns.org
                               │
 ┌─ Oracle Cloud Always Free VM (Ampere A1, Ubuntu 24.04 arm64) ───────────────┐
-│  nginx :80/:443 ──► app (FastAPI) ──► postgres                              │
-│  certbot (renews)        │       └──► qdrant                                │
-│                          └──► Gemini API (free tier)                         │
+│  nginx :80/:443 ─┬─► frontend (Flask UI: /, /api/*) ──► app                │
+│                  └─► app (FastAPI: /ask, /ingest, …) ──► postgres, qdrant   │
+│  certbot (renews)                                    └──► Gemini (free tier) │
 │  duckdns.timer keeps the DNS record on this VM's IP                          │
 └──────────────────────────────────────────────────────────────────────────────┘
         ▲  ssh deploy@… "deploy <tag> <sha> <digest>"  (key can run nothing else)
-GitHub Actions on tag v*: CI gate → build amd64 + arm64 → ghcr.io/<owner>/hybrid-rag-api:<tag> → deploy → /health → rollback on failure
+GitHub Actions on tag v*: CI gate → build api + frontend for amd64 + arm64 → ghcr.io/<owner>/hybrid-rag-{api,frontend}:<tag> → deploy → /health → rollback on failure
 ```
 
-**Status:** the scripts and workflows are written and checked locally (shellcheck, actionlint, `docker compose config`, a 32-case test of `ssh-entry.sh`/`deploy.sh` with stubbed Docker). Nothing has run on Oracle Cloud, GHCR, DuckDNS, or Let's Encrypt yet, and the arm64 image has not been built yet (it builds on GitHub's Arm runners on the first CI run).
+**Status:** the scripts and workflows are written and checked locally:
+- shellcheck, actionlint, and `docker compose config`;
+- a 38-case test of `ssh-entry.sh` and `deploy.sh` with stubbed Docker;
+- the real images behind this repo's nginx config over TLS (self-signed), covering sign-in, ingest, streamed answers, 401/403/429 relaying and `/metrics` blocked. Nothing has run on Oracle Cloud, GHCR, DuckDNS, or Let's Encrypt yet, and the arm64 image has not been built yet (it builds on GitHub's Arm runners on the first CI run).
 
 ## 1. Cost: $0, and what keeps it that way
 
@@ -23,7 +26,7 @@ GitHub Actions on tag v*: CI gate → build amd64 + arm64 → ghcr.io/<owner>/hy
 | :--- | :--- | :--- |
 | Oracle Cloud VM (A1 Flex, up to 4 OCPU / 24 GB total), 200 GB block storage, 10 TB/month egress | $0 (Always Free) | Stay within the Always Free shapes. Don't upgrade the account to Pay As You Go unless you accept that going over the limits gets billed. |
 | GitHub Actions (incl. `ubuntu-24.04-arm` runners) | $0 | The repository is public. |
-| GitHub Container Registry | $0 | The package is public (storage and bandwidth are free for public packages). |
+| GitHub Container Registry | $0 | Both packages are public (storage and bandwidth are free for public packages). |
 | DuckDNS subdomain | $0 | |
 | Let's Encrypt certificate | $0 | |
 | Gemini API | $0 (free tier) | Use an API key from a Google Cloud project **without billing enabled**. Then the free tier is a hard limit: when it runs out, calls fail with 429 and nothing is charged. |
@@ -43,17 +46,20 @@ Container memory, measured with `docker stats` on the hardened images:
 
 | Container | Idle, cold | Idle, warm (embedder + reranker loaded) |
 | :--- | ---: | ---: |
-| app | 493 MiB | **890 MiB** |
+| app | 493 MiB | **890 MiB** (1.03 GiB right after a hybrid query) |
 | qdrant | 84 MiB | 96 MiB |
 | postgres | 58 MiB | 60 MiB |
-| **Stack total** | ~0.65 GiB | **~1.07 GiB** |
+| frontend (gunicorn, 2 workers × 8 threads) | 76 MiB | 76 MiB |
+| nginx | 17 MiB | 17 MiB |
+| **Stack total** | ~0.75 GiB | **~1.2 GiB** |
 
 These were measured on amd64. The arm64 numbers should be close, but they have not been measured.
 
 - **Recommended shape:** `VM.Standard.A1.Flex` with **2 OCPU / 12 GB**. That is far more than enough and leaves half the free allowance for something else. Use 4 OCPU / 24 GB if you want faster reranking.
 - **The free AMD shape** (`VM.Standard.E2.1.Micro`, 1 GB RAM) **does not fit**: the warm stack alone is about 1.07 GiB.
 - **Disk:** the API image is 2.77 GB (torch CPU venv 1.4 GB plus models 1.2 GB). The default boot volume (about 47 GB) holds several releases.
-- **Compose memory caps:** `app` 2 GiB, `qdrant` 768 MiB, `postgres` 512 MiB.
+- **Compose memory caps:** `app` 2 GiB, `qdrant` 768 MiB, `postgres` 512 MiB, `frontend` 256 MiB.
+- **Images:** API 2.77 GB, frontend 158 MB.
 
 ## 3. One-time setup
 
@@ -96,7 +102,7 @@ sudo bash bootstrap.sh --repo <owner>/<repo> --duckdns myrag --ref "$REF" \
 The script prompts for the DuckDNS token. It then:
 - installs Docker and the compose plugin, adds swap, and opens 80/443 in the host firewall;
 - creates the `deploy` user, whose CI key is restricted to `/opt/hybrid-rag/bin/ssh-entry`;
-- writes `/opt/hybrid-rag/secrets.env`, with a generated `POSTGRES_PASSWORD` and `API_KEY_HASH_SECRET`;
+- writes `/opt/hybrid-rag/secrets.env`, with a generated `POSTGRES_PASSWORD`, `API_KEY_HASH_SECRET` and `FRONTEND_SECRET_KEY`;
 - starts the DuckDNS updater timer and disables SSH password logins.
 
 It ends by printing two values for GitHub. Copy them.
@@ -141,29 +147,34 @@ git tag v0.1.0 && git push origin v0.1.0
 `.github/workflows/deploy.yml` then runs these steps:
 
 1. **ci-gate:** waits for a green `ci.yml` run on that exact commit.
-2. **build (amd64, arm64):** each image is built natively and pushed by digest. Layers are cached in the GitHub Actions cache.
-3. **merge:** creates the multi-arch tag `ghcr.io/<owner>/hybrid-rag-api:v0.1.0` and checks that it contains both amd64 and arm64.
+2. **build (api, frontend) × (amd64, arm64):** each image is built natively and pushed by digest. Layers are cached in the GitHub Actions cache.
+3. **merge:** creates the multi-arch tags `ghcr.io/<owner>/hybrid-rag-api:v0.1.0` and `…/hybrid-rag-frontend:v0.1.0`, and checks that each contains both amd64 and arm64.
 4. **deploy:**
-   - `ssh deploy@<domain> "deploy v0.1.0 <sha> <digest>"`. The VM fetches `deploy/` at that commit and runs `deploy.sh`.
-   - `deploy.sh` pulls `…:v0.1.0@sha256:<digest>` (pinned, so a re-pushed tag can't change what runs) and starts the stack.
-   - It waits for the container health checks plus `https://<domain>/health` through nginx.
+   - `ssh deploy@<domain> "deploy v0.1.0 <sha> <api-digest> <frontend-digest>"`. The VM fetches `deploy/` at that commit and runs `deploy.sh`.
+   - `deploy.sh` pulls both images by digest (pinned, so a re-pushed tag can't change what runs) and starts the stack.
+   - It waits for every container health check, plus `https://<domain>/health` (API) and `https://<domain>/` (UI) through nginx.
    - On the first deploy, it also obtains the Let's Encrypt certificate.
    - If the new release is unhealthy, it **rolls back to the previous release on its own**.
 5. **Public health check:** `https://<domain>/health` from GitHub's network. If that fails after a successful deploy, the workflow runs `rollback` over SSH.
 
-**First release only:** a new GHCR package may be created **private**, and then the VM can't pull it. If the deploy fails with `image pull failed … (is the GHCR package public?)`:
-1. Open github.com/<owner> → *Packages* → `hybrid-rag-api` → *Package settings* → *Change visibility* → **Public**.
-2. Re-run the failed jobs.
+**First release only:** new GHCR packages may be created **private**, and then the VM can't pull them. If the deploy fails with `image pull failed … (are both GHCR packages public?)`:
+1. Open github.com/<owner> → *Packages*.
+2. For **both** `hybrid-rag-api` and `hybrid-rag-frontend`: *Package settings* → *Change visibility* → **Public**.
+3. Re-run the failed jobs.
 
-The image contains only code and public models, no secrets.
+The images contain only code and public models, no secrets.
 
-### Create the first API key
+### Create API keys (one per person)
 
 ```bash
 ssh ubuntu@<vm-ip>
 sudo -u deploy docker exec -it hybrid-rag-app-1 python src/auth.py create --owner alice --name "alice laptop"
 # prints the X-API-Key once; only its HMAC hash is stored
 ```
+
+Give each person their own key. They sign in at `https://<domain>/` with it and only ever see their own documents. To revoke a key, run `python src/auth.py revoke --id <id>`; the user's next request then signs them out.
+
+Scripts can call the API directly with the same key: `curl -H "X-API-Key: …" https://<domain>/ask …`.
 
 ## 5. Operations (as your admin user on the VM)
 
@@ -179,6 +190,7 @@ sudo -u deploy docker compose -p hybrid-rag --env-file /opt/hybrid-rag/.env -f "
   2. Run `sudo -u deploy bash "$R/deploy.sh" redeploy`. This re-renders `.env` and restarts the same image.
   - Changing `POSTGRES_PASSWORD` in the file does **not** change the existing database user's password. Run `ALTER USER rag PASSWORD '…'` in Postgres first.
   - Changing `API_KEY_HASH_SECRET` invalidates every API key.
+  - Changing `FRONTEND_SECRET_KEY` signs everyone out of the web UI.
 - **Rotate the CI key:**
   1. Create a new key pair.
   2. Re-run `bootstrap.sh` with the new `--ci-pubkey`. It is idempotent and rewrites `authorized_keys`.
@@ -210,12 +222,17 @@ Qdrant can be rebuilt from Postgres by re-ingesting. Postgres holds the document
   - `authorized_keys` is root-owned, so the `deploy` user can't loosen it.
 - **The `deploy` user is in the `docker` group, which is root-equivalent on that host.** The forced command is what limits the CI key. A leaked CI key could still deploy any commit or tag of this public repo, so protect the `production` environment, and add required reviewers for extra safety.
 - **The VM's SSH host key is pinned** in `DEPLOY_SSH_KNOWN_HOSTS` (`StrictHostKeyChecking yes`).
-- **The frontend is not deployed yet.** It has no login and proxies every visitor through one shared API key.
+- **Web UI sessions:**
+  - Users sign in with their **own** API key; there is no shared key.
+  - The key is checked against `/me`, then stored only inside the session cookie, encrypted (Fernet) and signed with `FRONTEND_SECRET_KEY`.
+  - The cookie is `HttpOnly; Secure; SameSite=Strict` and expires after 12 h.
+  - Every POST needs an `X-Requested-With` header (CSRF).
+  - Pages carry a nonce-based Content-Security-Policy with no `unsafe-inline`.
 
 ## 8. Teardown
 
 1. Terminate the instance in the Oracle console. Choose to delete the boot volume too; that deletes all data.
 2. Delete the VCN.
 3. Delete the DuckDNS subdomain.
-4. Delete the GHCR package.
+4. Delete both GHCR packages.
 5. Delete the `production` environment in GitHub.

@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RAG Document Search</title>
-<style>
+<style nonce="{{ csp_nonce }}">
   :root {
     --bg: #0f1115;
     --panel: #171a21;
+    --field: #0d0f14;
     --border: #2a2e38;
     --text: #e6e8ec;
     --muted: #8b90a0;
@@ -15,6 +16,7 @@
     --accent-dim: #2c3a63;
     --good: #4caf82;
     --bad: #e2665a;
+    --warn: #e0a84a;
   }
   * { box-sizing: border-box; }
   body {
@@ -24,12 +26,20 @@
     color: var(--text);
     min-height: 100vh;
   }
+  [hidden] { display: none !important; }
   header {
     padding: 1.25rem 2rem;
     border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
   }
   header h1 { margin: 0; font-size: 1.25rem; }
   header p { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.85rem; }
+  .who { display: flex; align-items: center; gap: 0.75rem; font-size: 0.85rem; color: var(--muted); }
+  .who strong { color: var(--text); font-weight: 600; }
 
   .layout {
     display: grid;
@@ -40,7 +50,8 @@
     margin: 0 auto;
   }
   @media (max-width: 800px) {
-    .layout { grid-template-columns: 1fr; }
+    .layout { grid-template-columns: 1fr; padding: 1rem; }
+    header { padding: 1rem; }
   }
 
   .panel {
@@ -56,11 +67,15 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
+  .panel h2.spaced { margin-top: 1.5rem; }
+
+  .login-wrap { max-width: 420px; margin: 4rem auto; padding: 0 1rem; }
+  .login-wrap p { color: var(--muted); font-size: 0.85rem; line-height: 1.5; }
 
   label { display: block; font-size: 0.8rem; color: var(--muted); margin: 0.75rem 0 0.25rem; }
-  input[type="file"], select, input[type="number"], textarea {
+  input[type="file"], input[type="password"], select, input[type="number"], textarea {
     width: 100%;
-    background: #0d0f14;
+    background: var(--field);
     border: 1px solid var(--border);
     border-radius: 6px;
     color: var(--text);
@@ -69,6 +84,7 @@
     font-family: inherit;
   }
   textarea { resize: vertical; min-height: 70px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
   button {
     margin-top: 0.9rem;
@@ -84,12 +100,18 @@
   }
   button:hover { filter: brightness(1.08); }
   button:disabled { background: var(--accent-dim); cursor: default; }
+  button.link {
+    width: auto; margin: 0; padding: 0.3rem 0.7rem;
+    background: transparent; border: 1px solid var(--border); color: var(--text); font-weight: 500;
+  }
 
   .status-line { margin-top: 0.6rem; font-size: 0.8rem; color: var(--muted); min-height: 1.2em; }
   .status-line.ok { color: var(--good); }
   .status-line.err { color: var(--bad); }
+  .status-line.warn { color: var(--warn); }
+  .note { font-size: 0.8rem; color: var(--muted); margin: 0.5rem 0 0; }
 
-  .chat-log { display: flex; flex-direction: column; gap: 1rem; }
+  .chat-log { display: flex; flex-direction: column; gap: 1rem; margin-top: 1.25rem; }
   .empty-hint { color: var(--muted); font-size: 0.9rem; }
 
   .qa-block { border-bottom: 1px solid var(--border); padding-bottom: 1rem; }
@@ -106,10 +128,15 @@
     vertical-align: middle;
   }
   .answer { white-space: pre-wrap; line-height: 1.5; margin-bottom: 0.6rem; }
+  .answer.pending::after { content: "▍"; color: var(--accent); animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .answer.pending::after { animation: none; } }
+  .answer-error { color: var(--bad); font-size: 0.85rem; margin-bottom: 0.6rem; }
+  .timings { color: var(--muted); font-size: 0.75rem; margin-bottom: 0.5rem; font-variant-numeric: tabular-nums; }
 
   .sources { display: flex; flex-direction: column; gap: 0.5rem; }
   .source {
-    background: #0d0f14;
+    background: var(--field);
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 0.5rem 0.7rem;
@@ -123,154 +150,342 @@
 </head>
 <body>
 <header>
-  <h1>RAG Document Search</h1>
-  <p>Upload PDFs, then ask questions against vector-only or hybrid (dense + sparse + rerank) retrieval.</p>
+  <div>
+    <h1>RAG Document Search</h1>
+    <p>Upload PDFs, then ask questions against vector-only or hybrid (dense + sparse + rerank) retrieval.</p>
+  </div>
+  <div class="who" id="who" hidden>
+    <span>Signed in as <strong id="who-name"></strong></span>
+    <button type="button" class="link" id="logout-btn">Sign out</button>
+  </div>
 </header>
 
-<div class="layout">
-  <div class="panel">
-    <h2>Ingest a document</h2>
-    <form id="ingest-form">
-      <label for="pdf-file">PDF file</label>
-      <input type="file" id="pdf-file" name="file" accept="application/pdf" required>
-      <button type="submit" id="ingest-btn">Upload &amp; Ingest</button>
-    </form>
-    <div class="status-line" id="ingest-status"></div>
+<main>
+  <section class="login-wrap" id="login-view" hidden>
+    <div class="panel">
+      <h2>Sign in</h2>
+      <form id="login-form">
+        <label for="api-key">API key</label>
+        <input type="password" id="api-key" autocomplete="off" spellcheck="false" maxlength="200" required>
+        <button type="submit" id="login-btn">Sign in</button>
+      </form>
+      <div class="status-line" id="login-status" role="status"></div>
+      <p>Your API key is issued by the administrator. You only see and search the documents uploaded with your own key.</p>
+    </div>
+  </section>
 
-    <h2 style="margin-top:1.5rem">Retrieval settings</h2>
-    <label for="mode">Mode</label>
-    <select id="mode">
-      <option value="vector">Vector-only</option>
-      <option value="hybrid">Hybrid (dense + sparse + rerank)</option>
-    </select>
-    <label for="top-k">Top K</label>
-    <input type="number" id="top-k" value="5" min="1" max="20">
-  </div>
+  <div class="layout" id="app-view" hidden>
+    <div class="panel">
+      <h2>Ingest a document</h2>
+      <form id="ingest-form">
+        <label for="pdf-file">PDF file</label>
+        <input type="file" id="pdf-file" name="file" accept="application/pdf" required>
+        <button type="submit" id="ingest-btn">Upload &amp; Ingest</button>
+      </form>
+      <p class="note" id="ingest-scope-note" hidden>Your API key cannot upload documents (no "ingest" scope).</p>
+      <div class="status-line" id="ingest-status" role="status"></div>
 
-  <div class="panel">
-    <h2>Ask a question</h2>
-    <form id="ask-form">
-      <textarea id="question" placeholder="What would you like to know about the ingested documents?" required></textarea>
-      <button type="submit" id="ask-btn">Ask</button>
-    </form>
-    <div class="status-line" id="ask-status"></div>
+      <h2 class="spaced">Retrieval settings</h2>
+      <label for="mode">Mode</label>
+      <select id="mode">
+        <option value="hybrid">Hybrid (dense + sparse + rerank)</option>
+        <option value="vector">Vector-only</option>
+      </select>
+      <label for="top-k">Top K</label>
+      <input type="number" id="top-k" value="5" min="1" max="20">
+    </div>
 
-    <div class="chat-log" id="chat-log" style="margin-top:1.25rem">
-      <p class="empty-hint">No questions asked yet.</p>
+    <div class="panel">
+      <h2>Ask a question</h2>
+      <form id="ask-form">
+        <label for="question">Question</label>
+        <textarea id="question" placeholder="What would you like to know about your documents?" maxlength="1000" required></textarea>
+        <button type="submit" id="ask-btn">Ask</button>
+      </form>
+      <p class="note" id="ask-scope-note" hidden>Your API key cannot ask questions (no "ask" scope).</p>
+      <div class="status-line" id="ask-status" role="status"></div>
+
+      <div class="chat-log" id="chat-log" aria-live="polite">
+        <p class="empty-hint">No questions asked yet.</p>
+      </div>
     </div>
   </div>
-</div>
+</main>
 
-<script>
-const ingestForm = document.getElementById("ingest-form");
-const ingestStatus = document.getElementById("ingest-status");
-const ingestBtn = document.getElementById("ingest-btn");
+<script nonce="{{ csp_nonce }}">
+const $ = (id) => document.getElementById(id);
+const CSRF = { "X-Requested-With": "hybrid-rag" };
 
-const askForm = document.getElementById("ask-form");
-const askStatus = document.getElementById("ask-status");
-const askBtn = document.getElementById("ask-btn");
-const chatLog = document.getElementById("chat-log");
-const questionInput = document.getElementById("question");
+class ApiError extends Error {
+  constructor(message, status, retryAfter) {
+    super(message);
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+// Turn a non-2xx response into an ApiError that carries the real status.
+async function toError(res) {
+  let message = `Request failed (${res.status}).`;
+  try {
+    const body = await res.json();
+    if (body && body.error) message = body.error;
+  } catch (_) { /* not JSON (e.g. nginx error page) */ }
+  return new ApiError(message, res.status, res.headers.get("Retry-After"));
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    credentials: "same-origin",
+    headers: { ...CSRF, ...(options.headers || {}) },
+  });
+  if (!res.ok) throw await toError(res);
+  return res;
+}
 
 function setStatus(el, message, kind) {
   el.textContent = message;
   el.className = "status-line" + (kind ? " " + kind : "");
 }
 
-ingestForm.addEventListener("submit", async (e) => {
+// What to tell the user for each kind of failure.
+function describe(err) {
+  if (!(err instanceof ApiError)) return { text: "Network error: check your connection and try again.", kind: "err" };
+  if (err.status === 429) {
+    const secs = parseInt(err.retryAfter, 10);
+    let wait = "";
+    if (secs > 0) wait = secs >= 3600 ? ` Try again in about ${Math.ceil(secs / 3600)} h.` : ` Try again in ${secs} s.`;
+    return { text: err.message + wait, kind: "warn" };
+  }
+  if (err.status === 503) return { text: err.message, kind: "warn" };
+  return { text: err.message, kind: "err" };
+}
+
+function handleAuthError(err) {
+  if (err instanceof ApiError && err.status === 401) {
+    showLogin(err.message);
+    return true;
+  }
+  return false;
+}
+
+// --- sign in / out -----------------------------------------------------------
+
+function showLogin(message) {
+  $("app-view").hidden = true;
+  $("who").hidden = true;
+  $("login-view").hidden = false;
+  setStatus($("login-status"), message || "", message ? "err" : "");
+  $("api-key").focus();
+}
+
+function showApp(user) {
+  const scopes = user.scopes || [];
+  $("who-name").textContent = user.name ? `${user.name} (${user.owner_id})` : user.owner_id;
+  $("who").hidden = false;
+  $("login-view").hidden = true;
+  $("app-view").hidden = false;
+
+  const canIngest = scopes.includes("ingest");
+  $("ingest-btn").disabled = !canIngest;
+  $("pdf-file").disabled = !canIngest;
+  $("ingest-scope-note").hidden = canIngest;
+
+  const canAsk = scopes.includes("ask");
+  $("ask-btn").disabled = !canAsk;
+  $("ask-scope-note").hidden = canAsk;
+}
+
+$("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const fileInput = document.getElementById("pdf-file");
+  const key = $("api-key").value.trim();
+  if (!key) return;
+  $("login-btn").disabled = true;
+  setStatus($("login-status"), "Checking…");
+  try {
+    const res = await api("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: key }),
+    });
+    $("api-key").value = "";
+    showApp(await res.json());
+  } catch (err) {
+    const { text, kind } = describe(err);
+    setStatus($("login-status"), text, kind);
+  } finally {
+    $("login-btn").disabled = false;
+  }
+});
+
+$("logout-btn").addEventListener("click", async () => {
+  try { await api("/api/logout", { method: "POST" }); } catch (_) { /* signed out locally anyway */ }
+  $("chat-log").replaceChildren(Object.assign(document.createElement("p"), {
+    className: "empty-hint", textContent: "No questions asked yet.",
+  }));
+  showLogin();
+});
+
+// --- ingest -------------------------------------------------------------------
+
+$("ingest-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fileInput = $("pdf-file");
   if (!fileInput.files.length) return;
 
   const formData = new FormData();
   formData.append("file", fileInput.files[0]);
-
-  ingestBtn.disabled = true;
-  setStatus(ingestStatus, "Uploading and ingesting...");
+  $("ingest-btn").disabled = true;
+  setStatus($("ingest-status"), "Uploading and ingesting… large PDFs can take a minute.");
 
   try {
-    const res = await fetch("/api/ingest", { method: "POST", body: formData });
+    const res = await api("/api/ingest", { method: "POST", body: formData });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Ingest failed");
-    setStatus(ingestStatus, `Ingested ${data.source}: ${data.pages} pages, ${data.chunks} chunks.`, "ok");
-    ingestForm.reset();
+    setStatus($("ingest-status"), `Ingested ${data.source}: ${data.pages} pages, ${data.chunks} chunks.`, "ok");
+    $("ingest-form").reset();
   } catch (err) {
-    setStatus(ingestStatus, err.message, "err");
+    if (!handleAuthError(err)) {
+      const { text, kind } = describe(err);
+      setStatus($("ingest-status"), text, kind);
+    }
   } finally {
-    ingestBtn.disabled = false;
+    $("ingest-btn").disabled = false;
   }
 });
 
-askForm.addEventListener("submit", async (e) => {
+// --- ask (streamed) -----------------------------------------------------------
+
+// Parse a text/event-stream body into {event, data} objects.
+async function* sseEvents(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary;
+    while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+      const raw = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      let event = "message";
+      const data = [];
+      for (const line of raw.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      }
+      if (data.length) yield { event, data: JSON.parse(data.join("\n")) };
+    }
+  }
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function newBlock(question, mode) {
+  const hint = $("chat-log").querySelector(".empty-hint");
+  if (hint) hint.remove();
+  const block = el("div", "qa-block");
+  const q = el("div", "question", question);
+  q.append(el("span", "mode-tag", mode));
+  const answer = el("div", "answer pending");
+  const error = el("div", "answer-error");
+  error.hidden = true;
+  const timings = el("div", "timings");
+  timings.hidden = true;
+  const sources = el("div", "sources");
+  block.append(q, answer, error, timings, sources);
+  $("chat-log").prepend(block);
+  return { answer, error, timings, sources };
+}
+
+function renderSources(container, sources) {
+  container.replaceChildren(...sources.map((s) => {
+    const scores = [];
+    if (s.score != null) scores.push(`score ${s.score.toFixed(3)}`);
+    if (s.fused_score != null) scores.push(`fused ${s.fused_score.toFixed(4)}`);
+    if (s.rerank_score != null) scores.push(`rerank ${s.rerank_score.toFixed(3)}`);
+    const card = el("div", "source");
+    const meta = el("div", "meta");
+    meta.append(el("span", null, `${s.source} · p.${s.page_number} · ${s.chunk_id}`), el("span", null, scores.join(" · ")));
+    card.append(meta, el("div", "text", s.text.length > 220 ? s.text.slice(0, 220) + "…" : s.text));
+    return card;
+  }));
+}
+
+function renderTimings(node, t) {
+  if (!t) return;
+  const order = ["dense", "bm25", "fusion", "rerank", "llm", "total"];
+  node.textContent = order.filter((k) => t[k] != null).map((k) => `${k} ${Math.round(t[k])} ms`).join(" · ");
+  node.hidden = false;
+}
+
+$("ask-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const question = questionInput.value.trim();
+  const question = $("question").value.trim();
   if (!question) return;
+  const mode = $("mode").value;
+  const topK = parseInt($("top-k").value, 10) || 5;
 
-  const mode = document.getElementById("mode").value;
-  const topK = parseInt(document.getElementById("top-k").value, 10) || 5;
-
-  askBtn.disabled = true;
-  setStatus(askStatus, "Thinking...");
+  $("ask-btn").disabled = true;
+  setStatus($("ask-status"), "Searching your documents…");
+  let view = null;
 
   try {
-    const res = await fetch("/api/ask", {
+    const res = await api("/api/ask/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question, mode, top_k: topK }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Request failed");
-
-    renderAnswer(question, data);
-    setStatus(askStatus, "", "");
-    questionInput.value = "";
+    view = newBlock(question, mode);
+    $("question").value = "";
+    for await (const { event, data } of sseEvents(res)) {
+      if (event === "sources") {
+        renderSources(view.sources, data.sources || []);
+        setStatus($("ask-status"), "Writing the answer…");
+      } else if (event === "token") {
+        view.answer.textContent += data.text;
+      } else if (event === "done") {
+        renderTimings(view.timings, data.timings_ms);
+      } else if (event === "error") {
+        view.error.textContent = data.message || "The answer could not be completed.";
+        view.error.hidden = false;
+      }
+    }
+    setStatus($("ask-status"), "");
   } catch (err) {
-    setStatus(askStatus, err.message, "err");
+    if (!handleAuthError(err)) {
+      const { text, kind } = describe(err);
+      if (view) {
+        view.error.textContent = text;
+        view.error.hidden = false;
+        setStatus($("ask-status"), "");
+      } else {
+        setStatus($("ask-status"), text, kind);
+      }
+    }
   } finally {
-    askBtn.disabled = false;
+    if (view) view.answer.classList.remove("pending");
+    $("ask-btn").disabled = false;
   }
 });
 
-function renderAnswer(question, data) {
-  const emptyHint = chatLog.querySelector(".empty-hint");
-  if (emptyHint) emptyHint.remove();
+// --- start --------------------------------------------------------------------
 
-  const block = document.createElement("div");
-  block.className = "qa-block";
-
-  const sourcesHtml = (data.sources || []).map((s) => {
-    const scoreParts = [];
-    if (s.score != null) scoreParts.push(`score ${s.score.toFixed(3)}`);
-    if (s.fused_score != null) scoreParts.push(`fused ${s.fused_score.toFixed(4)}`);
-    if (s.rerank_score != null) scoreParts.push(`rerank ${s.rerank_score.toFixed(3)}`);
-    return `
-      <div class="source">
-        <div class="meta">
-          <span>${escapeHtml(s.source)} · p.${s.page_number}</span>
-          <span>${scoreParts.join(" · ")}</span>
-        </div>
-        <div class="text">${escapeHtml(truncate(s.text, 220))}</div>
-      </div>`;
-  }).join("");
-
-  block.innerHTML = `
-    <div class="question">${escapeHtml(question)}<span class="mode-tag">${data.retrieval_mode}</span></div>
-    <div class="answer">${escapeHtml(data.answer)}</div>
-    <div class="sources">${sourcesHtml}</div>
-  `;
-
-  chatLog.prepend(block);
-}
-
-function truncate(text, n) {
-  return text.length > n ? text.slice(0, n) + "…" : text;
-}
-
-function escapeHtml(str) {
-  const div = document.createElement("div");
-  div.textContent = str;
-  return div.innerHTML;
-}
+(async () => {
+  try {
+    const res = await fetch("/api/session", { credentials: "same-origin" });
+    const s = await res.json();
+    if (s.logged_in) showApp(s); else showLogin();
+  } catch (_) {
+    showLogin("Could not reach the server.");
+  }
+})();
 </script>
 </body>
 </html>

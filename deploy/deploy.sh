@@ -2,10 +2,11 @@
 # On-host deploy script. Runs as the "deploy" user, started by the SSH forced
 # command (deploy/ssh-entry.sh) that .github/workflows/deploy.yml connects to.
 #
-#   deploy.sh deploy <tag> <digest>   pull + start the image; on failure roll back automatically
-#   deploy.sh rollback                switch back to the previously recorded good release
-#   deploy.sh redeploy                restart the current release (e.g. after editing secrets.env)
-#   deploy.sh status                  print current/previous releases and container state
+#   deploy.sh deploy <tag> <api-digest> <frontend-digest>
+#                        pull + start both images; on failure roll back automatically
+#   deploy.sh rollback   switch back to the previously recorded good release
+#   deploy.sh redeploy   restart the current release (e.g. after editing secrets.env)
+#   deploy.sh status     print current/previous releases and container state
 #
 # Release files (this script, compose file, nginx template) live in
 # /opt/hybrid-rag/releases/<git-sha>/, fetched at the tagged commit.
@@ -18,11 +19,11 @@ STATE_DIR="$APP_DIR/state"
 SECRETS_FILE="$APP_DIR/secrets.env"
 ENV_FILE="$APP_DIR/.env"
 RELEASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REQUIRED_PARAMS=(GEMINI_API_KEY GEMINI_MODEL POSTGRES_PASSWORD API_KEY_HASH_SECRET DOMAIN LETSENCRYPT_EMAIL)
+REQUIRED_PARAMS=(GEMINI_API_KEY GEMINI_MODEL POSTGRES_PASSWORD API_KEY_HASH_SECRET FRONTEND_SECRET_KEY DOMAIN LETSENCRYPT_EMAIL)
 HEALTH_TIMEOUT=300
 
 # shellcheck source=/dev/null
-source /etc/hybrid-rag.env # GITHUB_REPO, IMAGE_REPO (written by bootstrap.sh)
+source /etc/hybrid-rag.env # GITHUB_REPO, IMAGE_REPO, FRONTEND_IMAGE_REPO (written by bootstrap.sh)
 
 log() { printf '%s deploy: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 die() { log "ERROR: $*"; exit 1; }
@@ -40,14 +41,14 @@ check_secrets() {
   done
 }
 
-# Write $ENV_FILE = the KEY=value lines of $SECRETS_FILE + IMAGE=<image ref>.
+# Write $ENV_FILE = the KEY=value lines of $SECRETS_FILE + the two image refs.
 render_env() {
-  local image="$1" tmp
+  local api_image="$1" frontend_image="$2" tmp
   check_secrets || return 1
   tmp="$(mktemp "$APP_DIR/.env.XXXXXX")"
   chmod 600 "$tmp"
-  grep -E '^[A-Z][A-Z0-9_]*=' "$SECRETS_FILE" | grep -v '^IMAGE=' >"$tmp" || true
-  printf 'IMAGE=%s\n' "$image" >>"$tmp"
+  grep -E '^[A-Z][A-Z0-9_]*=' "$SECRETS_FILE" | grep -Ev '^(API_IMAGE|FRONTEND_IMAGE)=' >"$tmp" || true
+  printf 'API_IMAGE=%s\nFRONTEND_IMAGE=%s\n' "$api_image" "$frontend_image" >>"$tmp"
   mv "$tmp" "$ENV_FILE"
 }
 
@@ -76,54 +77,60 @@ ensure_certificate() {
   compose "$release" exec nginx nginx -s reload
 }
 
-# Healthy = the app container's HEALTHCHECK passes (database + Qdrant) AND the
-# full path through nginx/TLS answers /health.
+# Healthy = every container HEALTHCHECK passes (app: database + Qdrant) AND,
+# through nginx/TLS, the API answers /health and the UI answers /.
 healthy() {
-  local release="$1" domain
+  local release="$1" domain url
   domain="$(env_value DOMAIN)"
   compose "$release" up -d --remove-orphans --wait --wait-timeout "$HEALTH_TIMEOUT" || return 1
-  curl -fsS --max-time 10 --retry 5 --retry-delay 3 --retry-all-errors \
-    --resolve "$domain:443:127.0.0.1" "https://$domain/health" >/dev/null
+  for url in "https://$domain/health" "https://$domain/"; do
+    curl -fsS --max-time 10 --retry 5 --retry-delay 3 --retry-all-errors \
+      --resolve "$domain:443:127.0.0.1" "$url" >/dev/null || { log "$url is not answering"; return 1; }
+  done
 }
 
 # Called as an `if` condition, where `set -e` is suspended: check every step.
 switch_to() {
-  local tag="$1" release="$2" image="$3"
-  log "starting $image (release $release)"
+  local tag="$1" release="$2" api_image="$3" frontend_image="$4"
+  log "starting $tag: $api_image + $frontend_image (release $release)"
   [[ -f "$release/docker-compose.prod.yml" ]] || { log "release dir $release is missing"; return 1; }
-  render_env "$image" || return 1
-  # Public GHCR package: no registry login needed on the host.
-  compose "$release" pull --quiet app ||
-    { log "image pull failed for $tag (is the GHCR package public?)"; return 1; }
+  render_env "$api_image" "$frontend_image" || return 1
+  # Public GHCR packages: no registry login needed on the host.
+  compose "$release" pull --quiet app frontend ||
+    { log "image pull failed for $tag (are both GHCR packages public?)"; return 1; }
   ensure_certificate "$release" || { log "TLS certificate setup failed"; return 1; }
   healthy "$release" || { log "health checks failed for $tag"; return 1; }
 }
 
-# State files hold one line: "<tag> <release-dir> <image-ref>".
+# State files hold one line: "<tag> <release-dir> <api-image> <frontend-image>".
 record() { # record the current good release; previous keeps the old one
   if [[ -f "$STATE_DIR/current" ]]; then cp "$STATE_DIR/current" "$STATE_DIR/previous"; fi
-  printf '%s %s %s\n' "$1" "$2" "$3" >"$STATE_DIR/current"
+  printf '%s %s %s %s\n' "$@" >"$STATE_DIR/current"
 }
 
 cmd_deploy() {
-  local tag="${1:?usage: deploy.sh deploy <tag> <digest>}" digest="${2:?usage: deploy.sh deploy <tag> <digest>}"
-  local image="$IMAGE_REPO:$tag@$digest" prev_tag="" prev_release="" prev_image=""
+  local usage="usage: deploy.sh deploy <tag> <api-digest> <frontend-digest>"
+  local tag="${1:?$usage}" api_digest="${2:?$usage}" frontend_digest="${3:?$usage}"
+  local api_image="$IMAGE_REPO:$tag@$api_digest" frontend_image="$FRONTEND_IMAGE_REPO:$tag@$frontend_digest"
+  local prev_tag="" prev_release="" prev_api="" prev_frontend=""
   mkdir -p "$STATE_DIR"
   check_secrets || die "fix $SECRETS_FILE and deploy again (nothing was changed)"
-  if [[ -f "$STATE_DIR/current" ]]; then read -r prev_tag prev_release prev_image <"$STATE_DIR/current"; fi
+  if [[ -f "$STATE_DIR/current" ]]; then
+    read -r prev_tag prev_release prev_api prev_frontend <"$STATE_DIR/current"
+  fi
 
-  if switch_to "$tag" "$RELEASE_DIR" "$image"; then
-    record "$tag" "$RELEASE_DIR" "$image"
+  if switch_to "$tag" "$RELEASE_DIR" "$api_image" "$frontend_image"; then
+    record "$tag" "$RELEASE_DIR" "$api_image" "$frontend_image"
     log "deployed $tag successfully"
     docker image prune -f >/dev/null || true
     return 0
   fi
 
   log "deploy of $tag FAILED health checks"
-  compose "$RELEASE_DIR" logs --tail 50 app || true
+  compose "$RELEASE_DIR" logs --tail 50 app frontend || true
   if [[ -n "$prev_tag" ]]; then
     log "rolling back to $prev_tag"
-    switch_to "$prev_tag" "$prev_release" "$prev_image" ||
+    switch_to "$prev_tag" "$prev_release" "$prev_api" "$prev_frontend" ||
       die "ROLLBACK to $prev_tag ALSO FAILED - manual intervention needed"
     log "rolled back to $prev_tag"
   else
@@ -134,21 +141,21 @@ cmd_deploy() {
 
 cmd_rollback() {
   [[ -f "$STATE_DIR/previous" ]] || die "no previous release recorded"
-  local prev_tag prev_release prev_image
-  read -r prev_tag prev_release prev_image <"$STATE_DIR/previous"
-  switch_to "$prev_tag" "$prev_release" "$prev_image" || die "rollback to $prev_tag failed health checks"
-  printf '%s %s %s\n' "$prev_tag" "$prev_release" "$prev_image" >"$STATE_DIR/current"
+  local tag release api frontend
+  read -r tag release api frontend <"$STATE_DIR/previous"
+  switch_to "$tag" "$release" "$api" "$frontend" || die "rollback to $tag failed health checks"
+  printf '%s %s %s %s\n' "$tag" "$release" "$api" "$frontend" >"$STATE_DIR/current"
   rm -f "$STATE_DIR/previous" # never ping-pong back to the release we just abandoned
-  log "rolled back to $prev_tag"
+  log "rolled back to $tag"
 }
 
 # Re-render .env from secrets.env and restart the current release (after rotating a secret).
 cmd_redeploy() {
   [[ -f "$STATE_DIR/current" ]] || die "nothing deployed yet"
-  local tag release image
-  read -r tag release image <"$STATE_DIR/current"
+  local tag release api frontend
+  read -r tag release api frontend <"$STATE_DIR/current"
   check_secrets || die "fix $SECRETS_FILE first (nothing was changed)"
-  switch_to "$tag" "$release" "$image" || die "redeploy of $tag failed health checks"
+  switch_to "$tag" "$release" "$api" "$frontend" || die "redeploy of $tag failed health checks"
   log "redeployed $tag"
 }
 
@@ -163,5 +170,5 @@ case "${1:-}" in
   rollback) cmd_rollback ;;
   redeploy) cmd_redeploy ;;
   status) cmd_status ;;
-  *) die "usage: deploy.sh {deploy <tag> <digest>|rollback|redeploy|status}" ;;
+  *) die "usage: deploy.sh {deploy <tag> <api-digest> <frontend-digest>|rollback|redeploy|status}" ;;
 esac

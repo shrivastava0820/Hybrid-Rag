@@ -2,6 +2,7 @@
 source =
     main
     src
+    frontend
 omit =
     src/__pycache__/*
 

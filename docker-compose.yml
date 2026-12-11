@@ -78,7 +78,11 @@ services:
       # Reaches the FastAPI service by its compose service name, not
       # localhost -- these are separate containers on the compose network.
       - BACKEND_URL=http://app:8000
-      - BACKEND_API_KEY=${BACKEND_API_KEY:-}
+      # Users sign in with their own API key; this only protects the session cookie.
+      - FRONTEND_SECRET_KEY=${FRONTEND_SECRET_KEY:?set FRONTEND_SECRET_KEY in .env (32+ random characters)}
+      - APP_ENV=${APP_ENV:-production}
+      # Browsers accept Secure cookies on http://localhost; set false to use another host over plain http.
+      - FRONTEND_COOKIE_SECURE=${FRONTEND_COOKIE_SECURE:-true}
       - FRONTEND_DEBUG=false
     depends_on:
       app:

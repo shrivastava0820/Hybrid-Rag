@@ -42,6 +42,7 @@ APP_DIR=/opt/hybrid-rag
 DOMAIN="$SUBDOMAIN.duckdns.org"
 OWNER_LC="$(tr '[:upper:]' '[:lower:]' <<<"${REPO%%/*}")"
 IMAGE_REPO="ghcr.io/$OWNER_LC/hybrid-rag-api"
+FRONTEND_IMAGE_REPO="ghcr.io/$OWNER_LC/hybrid-rag-frontend"
 
 # --- Docker Engine + compose plugin (official apt repo, signed) ------------------
 if ! docker compose version >/dev/null 2>&1; then
@@ -103,6 +104,7 @@ rm -f "$APP_DIR/bin/ssh-entry.new"
 cat >/etc/hybrid-rag.env <<EOF
 GITHUB_REPO=$REPO
 IMAGE_REPO=$IMAGE_REPO
+FRONTEND_IMAGE_REPO=$FRONTEND_IMAGE_REPO
 EOF
 chmod 0644 /etc/hybrid-rag.env
 
@@ -123,11 +125,20 @@ GEMINI_FALLBACK_MODEL=
 # database's password.
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 API_KEY_HASH_SECRET=$(openssl rand -hex 32)
+# Encrypts/signs the web UI's session cookies; changing it signs everyone out.
+FRONTEND_SECRET_KEY=$(openssl rand -hex 32)
 # Set these at or below your model's free-tier limits (AI Studio > Rate limits).
 LLM_GLOBAL_MAX_CALLS_PER_MINUTE=8
 LLM_PER_KEY_MAX_CALLS_PER_MINUTE=4
 LLM_GLOBAL_MAX_CALLS_PER_DAY=200
 EOF
+fi
+
+# Older secrets files (before the web UI was deployed) lack this key.
+if ! grep -q '^FRONTEND_SECRET_KEY=.' "$SECRETS"; then
+  printf 'FRONTEND_SECRET_KEY=%s
+' "$(openssl rand -hex 32)" >>"$SECRETS"
+  log "added FRONTEND_SECRET_KEY to $SECRETS"
 fi
 
 # --- DuckDNS: keep the name pointed at this VM's public IP -----------------------

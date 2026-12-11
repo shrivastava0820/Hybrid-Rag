@@ -1,13 +1,13 @@
 # Production stack for one Oracle Cloud Always Free VM. Driven by
 # deploy/deploy.sh, which writes /opt/hybrid-rag/.env from the host-only
-# secrets file and sets IMAGE (ghcr.io/...:<tag>@sha256:<digest>).
+# secrets file and sets API_IMAGE / FRONTEND_IMAGE (ghcr.io/...:<tag>@sha256:<digest>).
 #
-#   nginx (80/443, TLS via Let's Encrypt) -> app (FastAPI) -> postgres, qdrant
+#   nginx (80/443, TLS via Let's Encrypt) -> frontend (Flask UI, "/")  -> app
+#                                          -> app (FastAPI API routes) -> postgres, qdrant
 #   certbot renews certificates; nginx reloads every 6h to pick them up.
 #
 # Only nginx publishes ports. /metrics is blocked at nginx.
-# The Flask frontend is intentionally not deployed: it has no login and proxies
-# every visitor through one shared backend API key.
+# Users sign in to the UI with their own API key; there is no shared key.
 
 name: hybrid-rag
 
@@ -44,7 +44,7 @@ services:
     logging: *logging
 
   app:
-    image: ${IMAGE:?IMAGE is set by deploy.sh}
+    image: ${API_IMAGE:?API_IMAGE is set by deploy.sh}
     restart: unless-stopped
     environment:
       APP_ENV: production
@@ -74,6 +74,20 @@ services:
     mem_limit: 2048m
     logging: *logging
 
+  frontend:
+    image: ${FRONTEND_IMAGE:?FRONTEND_IMAGE is set by deploy.sh}
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      BACKEND_URL: http://app:8000
+      FRONTEND_SECRET_KEY: ${FRONTEND_SECRET_KEY:?set FRONTEND_SECRET_KEY in secrets.env}
+    depends_on:
+      app:
+        condition: service_healthy
+    # Healthcheck comes from the image (GET /health on :5000).
+    mem_limit: 256m
+    logging: *logging
+
   nginx:
     image: nginx:1.28-alpine
     restart: unless-stopped
@@ -90,6 +104,7 @@ services:
     command: ["/bin/sh", "-c", "while :; do sleep 6h; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
     depends_on:
       - app
+      - frontend
     mem_limit: 128m
     logging: *logging
 

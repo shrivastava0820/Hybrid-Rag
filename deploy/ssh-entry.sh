@@ -4,7 +4,7 @@
 # the client asked for; the request arrives in $SSH_ORIGINAL_COMMAND and only
 # these forms are accepted:
 #
-#   deploy <tag> <git-sha> <image-digest>
+#   deploy <tag> <git-sha> <api-image-digest> <frontend-image-digest>
 #   rollback
 #   status
 #
@@ -15,7 +15,7 @@ set -euo pipefail
 
 APP_DIR=/opt/hybrid-rag
 # shellcheck source=/dev/null
-source /etc/hybrid-rag.env # GITHUB_REPO, IMAGE_REPO
+source /etc/hybrid-rag.env # GITHUB_REPO
 
 die() { echo "ssh-entry: $*" >&2; exit 2; }
 
@@ -31,18 +31,19 @@ current_release() {
 
 case "${args[0]:-}" in
   deploy)
-    [[ ${#args[@]} -eq 4 ]] || die "usage: deploy <tag> <git-sha> <image-digest>"
-    tag="${args[1]}" sha="${args[2]}" digest="${args[3]}"
+    [[ ${#args[@]} -eq 5 ]] || die "usage: deploy <tag> <git-sha> <api-digest> <frontend-digest>"
+    tag="${args[1]}" sha="${args[2]}" api_digest="${args[3]}" frontend_digest="${args[4]}"
     [[ "$tag" =~ ^v[0-9A-Za-z._-]{1,64}$ ]] || die "bad tag"
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "bad git sha"
-    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "bad image digest"
+    [[ "$api_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "bad api image digest"
+    [[ "$frontend_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "bad frontend image digest"
     release="$APP_DIR/releases/$sha"
     mkdir -p "$release/nginx"
     base="https://raw.githubusercontent.com/$GITHUB_REPO/$sha/deploy"
     for f in docker-compose.prod.yml deploy.sh nginx/default.conf.template; do
       curl -fsSL --retry 3 "$base/$f" -o "$release/$f"
     done
-    exec bash "$release/deploy.sh" deploy "$tag" "$digest"
+    exec bash "$release/deploy.sh" deploy "$tag" "$api_digest" "$frontend_digest"
     ;;
   rollback)
     [[ ${#args[@]} -eq 1 ]] || die "usage: rollback"
@@ -53,6 +54,6 @@ case "${args[0]:-}" in
     exec bash "$(current_release)/deploy.sh" status
     ;;
   *)
-    die "allowed: deploy <tag> <git-sha> <image-digest> | rollback | status"
+    die "allowed: deploy <tag> <git-sha> <api-digest> <frontend-digest> | rollback | status"
     ;;
 esac
