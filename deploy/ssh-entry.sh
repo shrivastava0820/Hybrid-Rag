@@ -22,12 +22,14 @@ die() { echo "ssh-entry: $*" >&2; exit 2; }
 
 read -r -a args <<<"${SSH_ORIGINAL_COMMAND:-}"
 
+# Sets $release to the current release dir, or exits 2. Called directly, never
+# as "$(current_release)": die inside a command substitution only ends the
+# subshell, and the caller would carry on with an empty path ("/deploy.sh").
 current_release() {
-  local tag release _image
+  local _tag _image
   [[ -f "$APP_DIR/state/current" ]] || die "no release deployed yet"
-  read -r tag release _image <"$APP_DIR/state/current"
+  read -r _tag release _image <"$APP_DIR/state/current"
   [[ "$release" =~ ^$APP_DIR/releases/[0-9a-f]{40}$ && -f "$release/deploy.sh" ]] || die "bad state/current"
-  echo "$release"
 }
 
 case "${args[0]:-}" in
@@ -54,11 +56,13 @@ case "${args[0]:-}" in
     ;;
   rollback)
     [[ ${#args[@]} -eq 1 ]] || die "usage: rollback"
-    exec bash "$(current_release)/deploy.sh" rollback
+    current_release
+    exec bash "$release/deploy.sh" rollback
     ;;
   status)
     [[ ${#args[@]} -eq 1 ]] || die "usage: status"
-    exec bash "$(current_release)/deploy.sh" status
+    current_release
+    exec bash "$release/deploy.sh" status
     ;;
   *)
     die "allowed: deploy <tag> <git-sha> <api-digest> <frontend-digest> | rollback | status"
