@@ -204,14 +204,28 @@ jobs:
       - name: Wait for SSH, then for the running release's /health
         run: |
           set -uo pipefail
-          # ssh exits 255 when it can't connect; ssh-entry exits 2 if nothing is deployed yet.
+          # Actions runs this with `bash -e`: a failing ssh would end the step before
+          # $? is read, so -e is off only around the command whose code we need.
+          #   0   a release is installed        2   ssh-entry: nothing deployed yet (fresh VM)
+          #   255 ssh could not connect         else: unexpected, fail with the output
+          rc=255
           for attempt in $(seq 1 40); do
-            ssh deploy-target status > status.txt 2>&1; rc=$?
+            set +e
+            ssh deploy-target status > status.txt 2>&1
+            rc=$?
+            set -e
             [ "$rc" -ne 255 ] && break
             echo "SSH not reachable yet (attempt $attempt/40)"; sleep 10
           done
-          [ "$rc" -ne 255 ] || { cat status.txt; echo "::error::cannot reach $DOMAIN over SSH"; exit 1; }
           cat status.txt
+          case "$rc" in
+            0) echo "a release is installed" ;;
+            2) grep -q "no release deployed yet" status.txt ||
+                 { echo "::error::status exited 2 for another reason (see above)"; exit 1; }
+               echo "fresh VM: no release yet, this deploy will be the first" ;;
+            255) echo "::error::cannot reach $DOMAIN over SSH (output above)"; exit 1 ;;
+            *) echo "::error::'status' on the VM exited $rc (output above)"; exit 1 ;;
+          esac
           if [ "$rc" -eq 0 ]; then
             # A release is installed: it restarts on boot. Wait for it so the deploy
             # starts from a healthy stack (and rollback has something to return to).
