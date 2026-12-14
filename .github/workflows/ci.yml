@@ -93,17 +93,19 @@ jobs:
             ${{ env.TIKTOKEN_CACHE_DIR }}
           # Bump when EMBEDDING_MODEL_NAME / RERANKER_MODEL_NAME change.
           key: models-bge-small-en-v1.5-bge-reranker-base-v1
-      # In-process: ingests data/*.pdf into SQLite + in-memory Qdrant and calls
-      # retrieval directly. Fails if recall@5 or MRR drops below eval/thresholds.json.
+      # In-process: checks every gold answer span against the chunked corpus,
+      # ingests data/*.pdf into SQLite + in-memory Qdrant, and scores vector, BM25
+      # and hybrid retrieval with and without the reranker (111 questions).
+      # Fails if any metric drops below eval/thresholds.json.
       - name: Run retrieval eval
-        run: python eval/run_eval.py --mode all --top-k 5 --check-thresholds
+        run: python eval/run_eval.py --check-thresholds
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: eval-results
           path: |
             eval/eval_results.json
-            eval/eval_results.md
+            eval/RESULTS.md
 
   docker:
     name: docker build (amd64, no push)

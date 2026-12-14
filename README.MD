@@ -1,330 +1,231 @@
-# Hybrid RAG Document Search System
+# Hybrid RAG Document Search
 
 [![CI](https://github.com/shrivastava0820/Hybrid-Rag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shrivastava0820/Hybrid-Rag/actions/workflows/ci.yml)
 
-A high-performance, containerized hybrid Retrieval-Augmented Generation (RAG) system built with **FastAPI**, **Qdrant**, **BM25**, **Reciprocal Rank Fusion (RRF)**, and **BGE Cross-Encoder Reranking**. 
+Upload PDFs, ask questions, and get answers that cite the exact chunk and page they came from.
 
-This system provides a full end-to-end pipeline for document ingestion, multi-stage retrieval, LLM-powered generation, and interactive search via a Flask frontend web interface.
+- **Retrieval** combines dense vectors (`bge-small-en-v1.5` in Qdrant) with BM25 keyword search. Reciprocal Rank Fusion merges the two lists, and a cross-encoder (`bge-reranker-base`) reranks them.
+- **Answers** come from Google Gemini, which is told to answer only from the retrieved chunks and to say `not found in the documents` otherwise.
+- **Users** each have their own API key, see only their own documents, and have their own rate limits.
+- **Stack:** FastAPI backend, Flask web UI, Postgres, Docker Compose, deployed by a git tag to one Azure VM.
 
----
+**Live demo: on request.** It runs on Azure for Students credit, so the VM is kept switched off (deallocated) when nobody is using it. Ask, and I'll start it and give you an API key.
 
-## 🌟 Key Features
+**Demo video:** _coming soon_ <!-- TODO: replace with the video link -->
 
-- **Multi-Stage Retrieval Pipeline**:
-  - **Dense Search**: Semantic embeddings using `BAAI/bge-small-en-v1.5` stored in **Qdrant**.
-  - **Sparse Search**: Exact keyword matching powered by `rank_bm25`.
-  - **Reciprocal Rank Fusion (RRF)**: Merges dense and sparse result lists dynamically using constant $k=60$.
-  - **Cross-Encoder Reranking**: Fine-grained relevance scoring of top candidates using `BAAI/bge-reranker-base`.
-- **Evaluated & Benchmarked**: Includes an evaluation framework to compare vector-only vs. hybrid retrieval performance on target datasets.
-- **FastAPI REST Service**: Clean, typed endpoints for document ingestion (`/ingest`) and question answering (`/ask`).
-- **Interactive Flask Frontend**: Each user signs in with their own API key, uploads PDFs, and gets answers streamed token by token, with chunk-level sources, scores and per-stage timings. Errors keep their real status (rate limit, quota, unavailable).
-- **Dockerized Architecture**: Pre-configured `docker-compose` setup linking FastAPI, Qdrant, and Flask.
+## Screenshots
 
----
+<!-- TODO: add the images under docs/screenshots/ and replace these placeholders. -->
 
-## 📊 Benchmark Results
+| | |
+|---|---|
+| _Screenshot placeholder: sign-in with your API key_ (`docs/screenshots/sign-in.png`) | _Screenshot placeholder: uploading a PDF_ (`docs/screenshots/ingest.png`) |
+| _Screenshot placeholder: a streamed answer with cited chunks_ (`docs/screenshots/answer.png`) | _Screenshot placeholder: sources with dense, fused and rerank scores and stage timings_ (`docs/screenshots/sources.png`) |
 
-Evaluated on test query benchmarks to measure retrieval hit-rate:
+## Architecture
 
-| Retrieval Mode | Top-K | Questions Tested | Hit Rate |
-| :--- | :---: | :---: | :---: |
-| **Vector-Only** (Baseline) | 5 | 15 | **86.67%** |
-| **Hybrid (Dense + BM25 + RRF + Reranker)** | 5 | 15 | **100.00%** |
-
-*Hybrid retrieval achieved a 100% hit rate by resolving keyword miss issues inherent to dense-only embeddings.*
-
----
-
-## 📐 Architecture Overview
-
-```text
-               +-----------------------+
-               |  PDF / Text Document  |
-               +-----------+-----------+
-                           |
-                           v
-              +-------------------------+
-              | Ingestion & Chunking    |
-              | (metadata & JSON store) |
-              +------------+------------+
-                           |
-           +---------------+---------------+
-           |                               |
-           v                               v
- +-------------------+           +-------------------+
- |  Dense Embeddings |           |   Sparse BM25     |
- | (BGE + Qdrant)    |           |   Index           |
- +---------+---------+           +---------+---------+
-           |                               |
-           +---------------+---------------+
-                           |
-                           v
-              +-------------------------+
-              | Reciprocal Rank Fusion  |
-              | (RRF) Candidate Merger  |
-              +------------+------------+
-                           |
-                           v
-              +-------------------------+
-              | Cross-Encoder Reranker  |
-              | (bge-reranker-base)     |
-              +------------+------------+
-                           |
-                           v
-              +-------------------------+
-              |  LLM Generation         |
-              |  (Google Gemini API)    |
-              +-------------------------+
+```mermaid
+flowchart LR
+    user(["Browser"]) -->|HTTPS| nginx
+    client(["API client"]) -->|"HTTPS + X-API-Key"| nginx
+    subgraph vm["One Azure VM, Docker Compose"]
+        nginx["nginx<br/>TLS (Let's Encrypt)"]
+        frontend["Flask UI"]
+        subgraph api["FastAPI"]
+            dense["dense: bge-small + Qdrant"]
+            bm25["BM25 (in memory)"]
+            rrf["RRF fusion"]
+            rerank["cross-encoder rerank"]
+            gen["grounded prompt"]
+        end
+        pg[("Postgres<br/>keys, documents, chunks, chat logs")]
+        qdrant[("Qdrant<br/>vectors")]
+    end
+    gemini["Gemini API"]
+    nginx --> frontend --> api
+    nginx --> api
+    dense --> rrf
+    bm25 --> rrf --> rerank --> gen --> gemini
+    dense --- qdrant
+    bm25 -.->|rebuilt from| pg
 ```
 
----
+The request flows step by step, the data stores, the security model, the failure modes and the bottlenecks are in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
-## 🛠️ Quickstart Guide
+## Results
 
-### Option 1: Docker Compose (Recommended)
+Retrieval quality on 111 questions about the three PDFs in `data/`. Copied from [eval/RESULTS.md](eval/RESULTS.md), run of 2026-12-14 07:31 UTC: 554 chunks, 101 answerable and 10 unanswerable questions. Retrieval only, no LLM involved. Every gold answer span was checked verbatim against its chunk before the run.
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/shrivastava0820/Hybrid-Rag.git
-   cd Hybrid-Rag
-   ```
+| config | recall@1 | recall@5 | recall@10 | MRR@10 | nDCG@10 |
+| --- | --- | --- | --- | --- | --- |
+| vector | 42.9% | 68.2% | 78.1% | 0.566 | 0.604 |
+| vector+rerank | 62.7% | 76.1% | 80.0% | 0.725 | 0.732 |
+| bm25 | 54.3% | 78.1% | 81.5% | 0.673 | 0.696 |
+| bm25+rerank | 66.2% | 81.5% | 85.3% | 0.764 | 0.771 |
+| hybrid | 57.3% | 78.5% | 88.4% | 0.700 | 0.733 |
+| **hybrid+rerank** (the web UI's mode) | **67.7%** | **84.0%** | **88.4%** | **0.786** | **0.798** |
 
-2. **Copy `.env.example` to `.env`**:
-   ```bash
-   cp .env.example .env
-   ```
-   Then set at least `API_KEY_HASH_SECRET`, `POSTGRES_PASSWORD`, `FRONTEND_SECRET_KEY`, `GEMINI_API_KEY` and `GEMINI_MODEL` (generate secrets with `openssl rand -hex 32`).
+The weakest slice is paraphrased questions: recall@5 is 52.6% for hybrid+rerank. RESULTS.md also has per-slice tables, the unanswerable-question analysis, and the questions dropped by validation.
 
-3. **Start the containers** (Postgres, Qdrant, API, frontend):
-   ```bash
-   docker compose up --build
-   ```
-   The API runs `alembic upgrade head` on startup and rebuilds the BM25 index from Postgres.
-
-4. **Create an API key** (printed once):
-   ```bash
-   docker compose exec app python src/auth.py create --owner alice
-   ```
-
-5. **Access the services**:
-   - **Frontend UI**: [http://localhost:5000](http://localhost:5000). Sign in with the key from step 4.
-   - **FastAPI API Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
-   - **Qdrant Dashboard**: [http://localhost:6333/dashboard](http://localhost:6333/dashboard)
-
----
-
-### Option 2: Local Setup
-
-#### Prerequisites
-- Python 3.10+
-- Running instance of Qdrant (e.g. `docker run -p 6333:6333 qdrant/qdrant`)
-- A Google Gemini API key (`GEMINI_API_KEY`) and model id (`GEMINI_MODEL`) for answer generation
-
-#### 1. Backend Setup
-```bash
-# Create and activate virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Start FastAPI server
-uvicorn main:app --reload --port 8000
-```
-
-#### 2. Frontend Setup
-```bash
-cd frontend
-pip install -r requirements.txt
-# The session cookie is Secure by default; browsers accept that on http://localhost.
-FRONTEND_SECRET_KEY=$(openssl rand -hex 32) APP_ENV=development python app.py
-```
-Open [http://localhost:5000](http://localhost:5000) in your browser.
-
----
-
-## 📡 API Reference
-
-### Authentication
-Every `/ingest` and `/ask` request must send an `X-API-Key` header. Keys are stored only as HMAC-SHA256 hashes and are scoped to an `owner_id`; each owner only ever retrieves their own documents (Qdrant and BM25 both filter by `owner_id`).
+## Quick start (Docker Compose)
 
 ```bash
-python src/auth.py create --owner alice            # prints the raw key once
-python src/auth.py revoke --id 1
+git clone https://github.com/shrivastava0820/Hybrid-Rag.git
+cd Hybrid-Rag
+cp .env.example .env
 ```
 
-`GET /me` returns the key's `owner_id`, `name`, `key_prefix` and `scopes`. The frontend uses it to check a key at sign-in.
+In `.env`, set:
+- `POSTGRES_PASSWORD`, `API_KEY_HASH_SECRET` and `FRONTEND_SECRET_KEY`, each from `openssl rand -hex 32`;
+- `GEMINI_API_KEY` and `GEMINI_MODEL`. Without them, `/ask` returns 503. For an offline try-out, set `LLM_PROVIDER=mock` and `APP_ENV=development`.
 
-Responses: `401` missing/invalid key, `403` inactive key or missing scope, `429` per-key request limit, or per-key / global LLM-call cap, exceeded (with `Retry-After`), `503` the LLM provider is unavailable (friendly message, `Retry-After`).
+```bash
+docker compose up --build                                       # Postgres, Qdrant, API, UI
+docker compose exec app python src/auth.py create --owner alice # prints the API key once
+```
 
-Answers are grounded: the model is told to answer only from the retrieved chunks, cite chunk ids in square brackets (e.g. `[alice:guide.pdf_12_0]`), and reply `not found in the documents` when the chunks don't support an answer.
+- Web UI: http://localhost:5000 (sign in with that key)
+- API docs: http://localhost:8000/docs
 
-### `POST /ingest`
-Uploads and processes a PDF file into chunks, populating both Qdrant and the BM25 index.
+To work on the code without Docker, run tests, or run the eval:
 
-- **Request**: `multipart/form-data` with `file=@path/to/doc.pdf`
-- **Response**:
-  ```json
-  {
-    "source": "document.pdf",
-    "pages": 12,
-    "chunks": 48
-  }
-  ```
+```bash
+python -m venv .venv && source .venv/bin/activate              # Windows: .venv\Scripts\activate
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.13.0
+pip install -r requirements.txt -r requirements-dev.txt
+pytest --cov                                                    # fake models, mock LLM, no network
+python eval/run_eval.py --check-thresholds                      # retrieval eval, real models, no LLM
+```
 
-### `POST /ask`
-Queries the system using either vector-only or hybrid mode.
+The API's settings and their defaults are listed in [.env.example](.env.example) (all except `LOG_LEVEL`, default `INFO`) and in `src/config.py`.
 
-- **Request Body**:
-  ```json
-  {
-    "question": "What is Reciprocal Rank Fusion?",
-    "mode": "hybrid",
-    "top_k": 5
-  }
-  ```
-- **Response**:
-  ```json
-  {
-    "answer": "Reciprocal Rank Fusion (RRF) is a method to combine multiple ranked result lists...",
-    "sources": [
-      {
-        "chunk_id": "doc_chunk_12",
-        "source": "document.pdf",
-        "page_number": 4,
-        "text": "...chunk snippet text...",
-        "rerank_score": 0.942
-      }
-    ],
-    "retrieval_mode": "hybrid"
-  }
-  ```
+## API examples
 
-### `POST /ask/stream` (Server-Sent Events)
-Same request body and auth as `/ask`; the answer is streamed as `text/event-stream`:
+Every call needs `X-API-Key`. The responses below are real, captured on 2026-12-14 from this code running in-process:
+- **real:** the embedder and reranker, SQLite, an in-memory Qdrant;
+- **mocked:** the LLM (`LLM_PROVIDER=mock`, hence `"answer": "Mock answer."`).
 
+Long chunk texts are cut short with `…`, and the API key is replaced by `$KEY`.
+
+**Who am I** (`GET /me`):
+
+```bash
+curl -s https://<host>/me -H "X-API-Key: $KEY"
+```
+```json
+{"owner_id": "alice", "name": "alice laptop", "key_prefix": "hrag_mCcy8Nm", "scopes": ["ingest", "ask"]}
+```
+
+**Upload a PDF** (`POST /ingest`):
+
+```bash
+curl -s https://<host>/ingest -H "X-API-Key: $KEY" -F "file=@Git Internals - PeepCode.pdf"
+```
+```json
+{"source": "Git Internals - PeepCode.pdf", "pages": 121, "chunks": 130}
+```
+
+**Ask** (`POST /ask`, hybrid mode, top 3):
+
+```bash
+curl -s https://<host>/ask -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"question": "What does git gc do with loose objects?", "mode": "hybrid", "top_k": 3}'
+```
+```json
+{
+  "answer": "Mock answer.",
+  "sources": [
+    {"chunk_id": "alice:Git Internals - PeepCode.pdf_93_0", "source": "Git Internals - PeepCode.pdf", "page_number": 93,
+     "text": "93\ngarbage collection\nThe �git gc� command is an important one to remember. It will pack \nup your objects into the delta-compressed format…",
+     "score": null, "fused_score": 0.03252247488101534, "rerank_score": 0.8885684013366699},
+    {"chunk_id": "alice:Git Internals - PeepCode.pdf_117_0", "source": "Git Internals - PeepCode.pdf", "page_number": 117,
+     "text": "117\nsoftware/scm/git/docs/git-instaweb.html)\nWrapper script to quickly run a web server…",
+     "score": null, "fused_score": 0.03131881575727918, "rerank_score": 0.6213548183441162},
+    {"chunk_id": "alice:Git Internals - PeepCode.pdf_96_0", "source": "Git Internals - PeepCode.pdf", "page_number": 96,
+     "text": "96\n$ git clone git@github.com:schacon/ticgit.git ticgit_\ndirectory…",
+     "score": null, "fused_score": 0.015384615384615385, "rerank_score": 0.3748188316822052}
+  ],
+  "retrieval_mode": "hybrid",
+  "timings_ms": {"dense": 27.33, "bm25": 0.62, "fusion": 0.11, "rerank": 11067.38, "llm": 0.07, "total": 11108.07}
+}
+```
+
+The `�` characters are what pypdf extracted from this PDF's curly quotes. This was the first hybrid query after startup, so `rerank` includes loading the reranker. The next hybrid query reranked in 7,092 ms on the same laptop (see [ARCHITECTURE.md §7](docs/ARCHITECTURE.md#7-current-bottlenecks)).
+
+**Stream the answer** (`POST /ask/stream`, Server-Sent Events):
+
+```bash
+curl -sN https://<host>/ask/stream -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"question": "What does git gc do with loose objects?", "mode": "hybrid", "top_k": 2}'
+```
 ```text
 event: sources
-data: {"sources": [...], "retrieval_mode": "hybrid"}
+data: {"sources": [{"chunk_id": "alice:Git Internals - PeepCode.pdf_93_0", …}, …], "retrieval_mode": "hybrid"}
 
 event: token
-data: {"text": "Git stores snapshots "}
+data: {"text": "Mock"}
 
 event: token
-data: {"text": "[alice:guide.pdf_12_0]."}
+data: {"text": " answer."}
 
 event: done
-data: {}
+data: {"timings_ms": {"dense": 23.55, "bm25": 0.63, "fusion": 0.1, "rerank": 7091.71, "llm": 14.57, "total": 7133.54}}
 ```
 
-If Gemini is unavailable before streaming starts, the endpoint returns a normal `503`. If it fails mid-stream, an `event: error` with a friendly `message` replaces `done`.
+**Isolation:** another user (`owner_id` `bob`) asking the same question gets nothing from alice's documents, and no LLM call is made:
 
-```bash
-curl -N -X POST http://localhost:8000/ask/stream   -H "X-API-Key: $HRAG_API_KEY" -H "Content-Type: application/json"   -d '{"question": "What is a git branch?", "mode": "hybrid"}'
+```json
+{"answer": "not found in the documents", "sources": [], "retrieval_mode": "hybrid",
+ "timings_ms": {"dense": 31.17, "bm25": 0.06, "fusion": 0.01, "rerank": 0.0, "total": 41.55}}
 ```
 
----
+**Errors**, also captured in that run:
 
-## ⚙️ Configuration Settings
+| Request | Status | Body |
+|---|---|---|
+| no `X-API-Key` | 401 | `{"detail": "Missing X-API-Key header"}` |
+| wrong key | 401 | `{"detail": "Invalid API key"}` |
+| upload `notes.txt` | 400 | `{"detail": "Only PDF files are supported"}` |
+| `"top_k": 99` | 422 | `… "msg": "Value error, top_k must be between 1 and 20" …` |
 
-Key parameters can be configured via environment variables or `.env`:
+These weren't triggered in that run; they come from the code:
+- **429:** per-key request limit, or the LLM call budget. It carries `Retry-After`.
+- **503:** Gemini unavailable. It carries `Retry-After: 30`.
 
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `QDRANT_URL` | `http://localhost:6333` | Connection URL for vector store |
-| `LLM_PROVIDER` | `gemini` | `gemini` or `mock` (offline canned answers; tests/dev only) |
-| `GEMINI_API_KEY` | *(none, required)* | Google Gemini API key (sent only in the `x-goog-api-key` header) |
-| `GEMINI_MODEL` | *(none, required)* | Gemini model id used for generation |
-| `GEMINI_FALLBACK_MODEL` | *(empty)* | Model used automatically on quota / rate-limit errors |
-| `GEMINI_CONNECT_TIMEOUT_SECONDS` / `GEMINI_TIMEOUT_SECONDS` | `10` / `60` | Connect / read timeouts |
-| `GEMINI_MAX_RETRIES` | `3` | Retries on 429/5xx/network errors, exponential backoff |
-| `API_KEY_HASH_SECRET` | *(none, required)* | HMAC secret for hashing API keys (>= 32 chars in production) |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `rag` / *(required)* / `rag` | Postgres credentials (compose builds `DATABASE_URL` from these) |
-| `DATABASE_URL` | SQLite `data/rag.db` outside compose | Documents, chunks, API keys, chat logs (`postgresql+psycopg://...`) |
-| `DB_AUTO_MIGRATE` | `true` | Run `alembic upgrade head` on startup |
-| `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | `60` / `60` | Per-key request limit |
-| `REDIS_URL` | *(empty)* | Optional: share rate-limit state across workers |
-| `LLM_GLOBAL_MAX_CALLS_PER_MINUTE` / `LLM_PER_KEY_MAX_CALLS_PER_MINUTE` | `10` / `5` | Caps on outbound Gemini calls (retries included) so one user can't exhaust the shared quota; `0` disables |
-| `FRONTEND_SECRET_KEY` | *(required in production)* | Frontend: encrypts and signs the session cookie that holds the user's API key (>= 32 chars) |
-| `FRONTEND_SESSION_HOURS` / `FRONTEND_COOKIE_SECURE` | `12` / `true` | Frontend: sign-in lifetime; Secure cookie flag |
-| `LLM_GLOBAL_MAX_CALLS_PER_DAY` | `0` (off) | Rolling 24 h cap on all Gemini calls, to stay under a free-tier daily quota (in-memory: resets on restart unless `REDIS_URL` is set) |
-| `MAX_UPLOAD_SIZE_BYTES` / `MAX_QUESTION_LENGTH` / `MAX_TOP_K` | `20971520` / `1000` / `20` | Input validation limits |
-| `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | Dense embedding model |
-| `CHUNK_SIZE_TOKENS` | `400` | Token length per document chunk |
-| `CHUNK_OVERLAP_TOKENS` | `50` | Overlap length between chunks |
-| `RRF_K` | `60` | Constant $k$ for Reciprocal Rank Fusion |
-| `FUSION_CANDIDATE_POOL` | `30` | Top candidates selected before reranking |
+`GET /health` (no key needed) returns `{"status": "ok", "checks": {"database": "ok", "qdrant": "ok"}, "llm": {…}}`, or 503 if a dependency is down.
 
----
+## Deployment
 
-## ✅ Tests
+Pushing a `v*` tag deploys to one Azure VM (Standard_B2als_v2: 2 vCPU, 4 GiB):
 
-```bash
-python -m venv .venv && .venv/Scripts/activate      # Windows; use bin/activate elsewhere
-pip install -r requirements.txt -r requirements-dev.txt
-pytest --cov                                         # coverage of main.py + src/
-```
+1. **CI:** `.github/workflows/ci.yml` runs ruff, pytest (85% coverage minimum), the retrieval eval against `eval/thresholds.json`, and a Docker build.
+2. **Gate:** `.github/workflows/deploy.yml` waits for green CI on the tagged commit.
+3. **Build:** it builds both images for linux/amd64 and pushes them to GitHub Container Registry.
+4. **Start:** it starts the VM if it's deallocated (Azure OIDC login, no stored Azure secret).
+5. **Deploy:** it connects over SSH with a key that can only run `deploy/ssh-entry.sh`.
+6. **On the VM,** `deploy/deploy.sh`:
+   - pulls the images by digest;
+   - waits for health checks through nginx;
+   - rolls back on its own if they fail.
+7. **Stop:** the workflow then deallocates the VM again if it was off before.
 
-Tests use the real tiktoken, rank-bm25, pypdf, SQLAlchemy/Alembic (SQLite) and an in-memory Qdrant. The embedding and reranker models are replaced by deterministic fakes, and the LLM by `MockProvider`. No test calls Gemini.
+Setup, costs and operations: **[docs/DEPLOY.md](docs/DEPLOY.md)**. A plain-language walkthrough of the pipeline: **[docs/INTERVIEW_NOTES.md](docs/INTERVIEW_NOTES.md)**.
 
----
+## Limitations
 
-## 💾 Persistence
-
-Documents, chunks, API keys and chat logs live in Postgres; vectors live in Qdrant. Both use named volumes. The BM25 index is rebuilt from Postgres on startup. See [docs/PERSISTENCE.md](docs/PERSISTENCE.md) for the full inventory of state and what survives a restart.
-
----
-
-## 🧪 Running Evaluations
-
-The eval scores **retrieval only**: recall@5 and MRR over the 15 questions in `eval/eval_set.json`, for both vector and hybrid modes. It needs no LLM and no secrets.
-
-```bash
-# In-process (what CI runs): ingests data/*.pdf into a throwaway SQLite DB +
-# in-memory Qdrant, uses the real BGE models, and gates on eval/thresholds.json.
-python eval/run_eval.py --mode all --check-thresholds
-
-# Against a running API (PDFs already ingested for that key's owner):
-python eval/run_eval.py --base-url http://127.0.0.1:8000 --api-key <key> --owner-prefix <owner_id>
-```
-
-Results are written to `eval/eval_results.json` and `eval/eval_results.md`. CI fails if any metric drops below `eval/thresholds.json`.
-
----
-
-## 🔄 CI
-
-`.github/workflows/ci.yml` runs on every push and pull request to `main`:
-
-1. **ruff**: `ruff check` (lint; formatting is not enforced).
-2. **pytest + coverage**: fails below 85% coverage of `main.py` and `src/`.
-3. **retrieval eval**: runs in parallel with the tests; no LLM and no secrets.
-4. **docker build**: builds the API and frontend images for linux/amd64 (the production VM's architecture) and smoke-tests that the API image imports; nothing is pushed.
-
-pip downloads, the BGE models and the tiktoken encoding are cached between runs.
-
-## 🚀 Deployment
-
-Pushing a `v*` tag deploys to one Azure VM (Azure for Students credit), with images on GitHub Container Registry, the VM's `*.cloudapp.azure.com` DNS name, Let's Encrypt TLS, health checks and automatic rollback. If the VM is deallocated, the workflow starts it and deallocates it again afterwards. To save credit, keep the VM deallocated and use `scripts/vm-start.sh` / `scripts/vm-stop.sh`. See [docs/DEPLOY.md](docs/DEPLOY.md) for setup and the cost breakdown.
-
----
-
-## 📈 Observability
-
-- **Logs**: one JSON object per line on stdout, each carrying the request's `request_id`. An incoming `X-Request-ID` header is reused if it is safe; otherwise a new ID is generated. Either way it is echoed back in the response.
-- **`GET /metrics`** (Prometheus; unauthenticated, so keep it on an internal network):
-  - `rag_http_requests_total{method,route,status}`
-  - `rag_http_request_duration_seconds`
-  - `rag_stage_duration_seconds{stage=dense|bm25|fusion|rerank|llm}`
-  - `rag_errors_total{type}`
-  - `rag_gemini_429_total{model}`
-  - `rag_llm_tokens_total{model,kind}`
-  - `rag_llm_tokens_per_call{kind}`
-- **Per-request timings**: `/ask` returns `timings_ms`, for example `{"dense": 12.1, "bm25": 0.8, "fusion": 0.1, "rerank": 95.3, "llm": 840.2, "total": 951.0}`. `/ask/stream` puts the same object in its `done` event.
-- **`GET /health`**: returns 200 only when both the database and Qdrant answer, and 503 otherwise. It reports `gemini_key_configured` as a boolean and never includes the key itself. The Docker `HEALTHCHECK` uses this endpoint.
-
----
-
-## 📄 License
-MIT License. Free for open use and contribution.
+- **Slow reranking on CPU.** The cross-encoder takes most of a hybrid query's time: about 7 s for 20 candidates on the dev laptop. On the 2-vCPU VM, the latency is **unverified**. A benchmark of smaller rerankers and candidate pools is in progress.
+- **Models load lazily.** On this branch they load on the first request, not at startup, so the first query after a restart is slower (11 s in the run above).
+- **One API worker, in-memory state:**
+  - BM25 and the rate-limit counters live in the API process, and the production compose file has no Redis;
+  - restarting the API resets the daily LLM cap;
+  - scaling to several workers needs `REDIS_URL`.
+- **BM25 scales with the whole corpus:** it scores every owner's chunks on each query and is rebuilt from scratch after each upload.
+- **Ingest is synchronous.** A large PDF is parsed and embedded inside the upload request, which can run into the 300 s proxy timeout.
+- **Free-tier Gemini.** By default at most 8 LLM calls a minute and 200 a day go out for all users together, retries included.
+- **No self-service.** API keys are created on the server with `python src/auth.py create`. There is no sign-up, and no endpoint to delete a document or chat history.
+- **The eval set is weak on paraphrases.** It is 111 questions over three Git books; the paraphrased slice reaches only 52.6% recall@5, and the questions aren't a sample of real user queries.
+- **Deploy gate vs eval time.** With the 111-question eval, the eval CI job took 65 min 50 s on GitHub's runners, but the deploy workflow waits at most about 30 min for CI. Tag a commit only after its CI is green, or re-run the deploy.
+- **Single VM, off by default.** There is no redundancy, and the demo is down while the VM is deallocated.
+- **Licensing:**
+  - The repository has no LICENSE file yet.
+  - The PDFs in `data/` are third-party books used as the eval corpus. Check their licences before redistributing them.

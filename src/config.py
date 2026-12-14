@@ -91,14 +91,16 @@ RATE_LIMIT_WINDOW_SECONDS = _int_env("RATE_LIMIT_WINDOW_SECONDS", 60)
 REDIS_URL = os.getenv("REDIS_URL", "")
 # Caps on outbound LLM (Gemini) calls per rolling minute; 0 disables a cap.
 # Every HTTP attempt counts (retries + fallback included), so set the global
-# cap at or below your Gemini quota's requests-per-minute.
-LLM_GLOBAL_MAX_CALLS_PER_MINUTE = _int_env("LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 10)
-LLM_PER_KEY_MAX_CALLS_PER_MINUTE = _int_env("LLM_PER_KEY_MAX_CALLS_PER_MINUTE", 5)
+# cap at or below your Gemini quota's requests-per-minute. The defaults are
+# deliberately conservative so an unconfigured deployment stays inside a
+# free-tier key's limits; raise them only to match your actual quota.
+LLM_GLOBAL_MAX_CALLS_PER_MINUTE = _int_env("LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 8)
+LLM_PER_KEY_MAX_CALLS_PER_MINUTE = _int_env("LLM_PER_KEY_MAX_CALLS_PER_MINUTE", 4)
 # Rolling 24h cap on all outbound LLM calls (0 disables). Gemini's free tier
 # also has a requests-per-day quota; staying under it turns "quota exhausted"
 # into a clear 429 instead of failed calls. In-memory state resets when the
 # app restarts (Redis keeps it), so this is a guard rail, not an accounting system.
-LLM_GLOBAL_MAX_CALLS_PER_DAY = _int_env("LLM_GLOBAL_MAX_CALLS_PER_DAY", 0)
+LLM_GLOBAL_MAX_CALLS_PER_DAY = _int_env("LLM_GLOBAL_MAX_CALLS_PER_DAY", 200)
 
 # --- Input Validation ---
 MAX_UPLOAD_SIZE_BYTES = _int_env("MAX_UPLOAD_SIZE_BYTES", 20 * 1024 * 1024)

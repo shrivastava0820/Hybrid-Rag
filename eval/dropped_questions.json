@@ -1,0 +1,44 @@
+[
+  {
+    "id": "s09",
+    "slice": "standard",
+    "question": "How do you edit the description of your last commit?",
+    "reason": "span also occurs in Git Best Practices Guide.pdf_55_0 (gold chunk ambiguous): 'Erik@server:~$ git commit --amend'"
+  },
+  {
+    "id": "s51",
+    "slice": "standard",
+    "question": "Which command lets you replace a single commit buried in a complex history?",
+    "reason": "span also occurs in Git Pocket Guide - A Working Introduction.pdf_7_0 (gold chunk ambiguous): 'Commit Surgery: git replace'"
+  },
+  {
+    "id": "s52",
+    "slice": "standard",
+    "question": "How do you expunge *.orig and *.rej files from the entire project history?",
+    "reason": "span also occurs in Git Best Practices Guide.pdf_51_0 (gold chunk ambiguous): '$ git filter-branch --index-filter'"
+  },
+  {
+    "id": "p11",
+    "slice": "paraphrased",
+    "question": "What happens when I switch to a line of work that only exists on the server so far?",
+    "reason": "span not found verbatim in Git Pocket Guide - A Working Introduction.pdf_103_0: \"When you check out a branch that doesn't yet exist, but there is\""
+  },
+  {
+    "id": "k11",
+    "slice": "keyword",
+    "question": "msysgit",
+    "reason": "span also occurs in Git Internals - PeepCode.pdf_7_0 (gold chunk ambiguous): 'http://code.google.com/p/msysgit/'"
+  },
+  {
+    "id": "m03",
+    "slice": "multi_chunk",
+    "question": "Which environment variable is available to a post-receive hook, and how does the book's post-receive example deploy the site?",
+    "reason": "span also occurs in Git Best Practices Guide.pdf_74_0 (gold chunk ambiguous): 'GIT_WORK_TREE=\"$DEPLOYDIR\" git checkout -f'"
+  },
+  {
+    "id": "u05",
+    "slice": "unanswerable",
+    "question": "When should I use git switch and git restore instead of git checkout?",
+    "reason": "absent term 'git restore' occurs in Git Pocket Guide - A Working Introduction.pdf_92_0"
+  }
+]
