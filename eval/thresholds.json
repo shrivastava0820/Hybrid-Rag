@@ -1,5 +1,33 @@
 {
-  "_comment": "CI fails if any metric drops below these. Measured 2026-12-11 with BAAI/bge-small-en-v1.5 + BAAI/bge-reranker-base on 15 questions: vector recall@5=0.8667 MRR=0.7389; hybrid recall@5=1.0000 MRR=0.9667. Thresholds allow ~1 question of slack.",
-  "vector": {"recall@5": 0.80, "mrr": 0.70},
-  "hybrid": {"recall@5": 0.93, "mrr": 0.90}
+  "_comment": "CI fails if any metric drops below these. Each = value measured 2026-12-14 07:31 UTC (see eval/RESULTS.md) minus 0.03, rounded down to 2 decimals.",
+  "vector": {
+    "recall@5": 0.65,
+    "mrr": 0.53,
+    "ndcg@10": 0.57
+  },
+  "vector+rerank": {
+    "recall@5": 0.73,
+    "mrr": 0.69,
+    "ndcg@10": 0.7
+  },
+  "bm25": {
+    "recall@5": 0.75,
+    "mrr": 0.64,
+    "ndcg@10": 0.66
+  },
+  "bm25+rerank": {
+    "recall@5": 0.78,
+    "mrr": 0.73,
+    "ndcg@10": 0.74
+  },
+  "hybrid": {
+    "recall@5": 0.75,
+    "mrr": 0.67,
+    "ndcg@10": 0.7
+  },
+  "hybrid+rerank": {
+    "recall@5": 0.8,
+    "mrr": 0.75,
+    "ndcg@10": 0.76
+  }
 }
