@@ -24,10 +24,18 @@ This system provides a full end-to-end pipeline for document ingestion, multi-st
 
 ## 📊 Benchmark Results
 
-Evaluated on test query benchmarks to measure retrieval hit-rate:
+Retrieval only (no LLM), on 101 answerable + 10 unanswerable questions over the 554 chunks of the three PDFs in `data/`. Every gold answer span is checked verbatim against its chunk before the run. Full per-slice tables: [eval/RESULTS.md](eval/RESULTS.md).
 
-| Retrieval Mode | Top-K | Questions Tested | Hit Rate |
-| :--- | :---: | :---: | :---: |
+| Config | recall@1 | recall@5 | recall@10 | MRR@10 | nDCG@10 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Vector only | 42.9% | 68.2% | 78.1% | 0.566 | 0.604 |
+| BM25 only | 54.3% | 78.1% | 81.5% | 0.673 | 0.696 |
+| Hybrid (RRF), no reranker | 57.3% | 78.5% | 88.4% | 0.700 | 0.733 |
+| **Hybrid + reranker** (what `/ask` serves) | **67.7%** | **84.0%** | **88.4%** | **0.786** | **0.798** |
+
+*Weakest slice: paraphrased questions (recall@5 52.6% for hybrid + reranker); see RESULTS.md.*
+
+--- | :---: | :---: | :---: |
 | **Vector-Only** (Baseline) | 5 | 15 | **86.67%** |
 | **Hybrid (Dense + BM25 + RRF + Reranker)** | 5 | 15 | **100.00%** |
 
@@ -278,20 +286,31 @@ Documents, chunks, API keys and chat logs live in Postgres; vectors live in Qdra
 
 ## 🧪 Running Evaluations
 
-The eval scores **retrieval only**: recall@5 and MRR over the 15 questions in `eval/eval_set.json`, for both vector and hybrid modes. It needs no LLM and no secrets.
+The eval scores **retrieval only**. It needs no LLM and no secrets.
+
+- **Questions:** 111 questions in `eval/eval_set.json`: standard, paraphrased, keyword (exact terms or IDs), multi-chunk answers, and 10 unanswerable questions.
+- **Configs:** vector-only, BM25-only and hybrid retrieval, each with and without the cross-encoder reranker.
+- **Metrics:** recall@1/5/10, MRR@10 and nDCG@10.
 
 ```bash
-# In-process (what CI runs): ingests data/*.pdf into a throwaway SQLite DB +
-# in-memory Qdrant, uses the real BGE models, and gates on eval/thresholds.json.
-python eval/run_eval.py --mode all --check-thresholds
+# In-process (what CI runs): validates every answer span against the chunked corpus,
+# ingests data/*.pdf into a throwaway SQLite DB + in-memory Qdrant, runs all six
+# configs with the real BGE models, and gates on eval/thresholds.json.
+python eval/run_eval.py --check-thresholds
 
-# Against a running API (PDFs already ingested for that key's owner):
+# Only check the question set's answer spans (seconds, no models):
+python eval/run_eval.py --validate-only
+
+# Against a running API (vector and hybrid+rerank only; PDFs already ingested for that key's owner):
 python eval/run_eval.py --base-url http://127.0.0.1:8000 --api-key <key> --owner-prefix <owner_id>
 ```
 
-Results are written to `eval/eval_results.json` and `eval/eval_results.md`. CI fails if any metric drops below `eval/thresholds.json`.
+**Rules for the question set:**
+- Each answerable question stores its gold chunk id(s) and a verbatim answer span, which must occur in that chunk and in no other chunk.
+- Unanswerable questions list terms that must not appear anywhere in the corpus.
+- Questions that fail these checks are moved to `eval/dropped_questions.json` with `--prune-invalid`, never edited.
 
----
+Results go to `eval/eval_results.json` (per question) and `eval/RESULTS.md`. CI fails if any metric drops below `eval/thresholds.json`, which holds each measured value minus 0.03 (`--write-thresholds 0.03`).
 
 ## 🔄 CI
 

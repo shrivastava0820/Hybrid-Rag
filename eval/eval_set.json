@@ -1,92 +1,1696 @@
 [
   {
-    "id": "q1",
-    "question": "What SSH command does a programmer use to clone the webproject repository from a remote server?",
-    "expected_chunk_id": "Git Best Practices Guide.pdf_28_0",
-    "expected_source": "Git Best Practices Guide.pdf"
+    "id": "s01",
+    "slice": "standard",
+    "question": "What does Git do to objects before sending content during a clone?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_20_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_20_0",
+        "span": "Git compresses objects to speed the transmission"
+      }
+    ]
   },
   {
-    "id": "q2",
-    "question": "Which Git hook is used in the example to automatically deploy a website after a push?",
-    "expected_chunk_id": "Git Best Practices Guide.pdf_73_0",
-    "expected_source": "Git Best Practices Guide.pdf"
+    "id": "s02",
+    "slice": "standard",
+    "question": "What does the 'simple' value of push.default mean?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_23_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_23_0",
+        "span": "push will push only the current branch to the branch that git pull will pull from"
+      }
+    ]
   },
   {
-    "id": "q3",
-    "question": "What commands are used to rebase onto and then commit back to an SVN repository from Git?",
-    "expected_chunk_id": "Git Best Practices Guide.pdf_63_1",
-    "expected_source": "Git Best Practices Guide.pdf"
+    "id": "s03",
+    "slice": "standard",
+    "question": "Which tools are installed on the dedicated server in the team-work chapter's example?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_26_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_26_0",
+        "span": "They own a dedicated server with Git, SSH, and GitLab installed on it"
+      }
+    ]
   },
   {
-    "id": "q4",
-    "question": "In a Git tree object listing like '100644 blob a906cb README', what do the three columns before the filename represent?",
-    "expected_chunk_id": "Git Internals - PeepCode.pdf_17_0",
-    "expected_source": "Git Internals - PeepCode.pdf"
+    "id": "s04",
+    "slice": "standard",
+    "question": "Which protocol is described as the easiest to set up for sharing a repository?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_29_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_29_0",
+        "span": "The HTTPS protocol is the easiest to set up."
+      }
+    ]
   },
   {
-    "id": "q5",
-    "question": "Which directory contains the shell scripts that Git invokes after commands such as commit?",
-    "expected_chunk_id": "Git Internals - PeepCode.pdf_48_0",
-    "expected_source": "Git Internals - PeepCode.pdf"
+    "id": "s05",
+    "slice": "standard",
+    "question": "How do you rename a Git branch?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_32_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_32_0",
+        "span": "git branch -m old_name new_name"
+      }
+    ]
   },
   {
-    "id": "q6",
-    "question": "Where does Git create a permanent reference to an annotated tag such as v0.1?",
-    "expected_chunk_id": "Git Internals - PeepCode.pdf_90_0",
-    "expected_source": "Git Internals - PeepCode.pdf"
+    "id": "s06",
+    "slice": "standard",
+    "question": "When is the rebase command useful according to the team chapter?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_37_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_37_0",
+        "span": "The rebase command can be used if you want to get a feature (commits) from"
+      }
+    ]
   },
   {
-    "id": "q7",
-    "question": "Why do Git users trust that SHA-1 hash collisions won't happen in practice?",
-    "expected_chunk_id": "Git Pocket Guide - A Working Introduction.pdf_32_0",
-    "expected_source": "Git Pocket Guide - A Working Introduction.pdf"
+    "id": "s07",
+    "slice": "standard",
+    "question": "When is the patch version of a release tag incremented?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_40_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_40_0",
+        "span": "The patch version is incremented if there are backwards-compatible"
+      }
+    ]
   },
   {
-    "id": "q8",
-    "question": "What is the Git process called that combines the contributions from different branches back together?",
-    "expected_chunk_id": "Git Pocket Guide - A Working Introduction.pdf_87_0",
-    "expected_source": "Git Pocket Guide - A Working Introduction.pdf"
+    "id": "s08",
+    "slice": "standard",
+    "question": "Which command displays the full list of changes made by a commit?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_47_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_47_0",
+        "span": "It will display the full list of changes of the commit:"
+      }
+    ]
   },
   {
-    "id": "q9",
-    "question": "What does the revision syntax 'release-4.1^{commit}' resolve to in Git?",
-    "expected_chunk_id": "Git Pocket Guide - A Working Introduction.pdf_140_0",
-    "expected_source": "Git Pocket Guide - A Working Introduction.pdf"
+    "id": "s10",
+    "slice": "standard",
+    "question": "What does git bisect do?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_53_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_53_0",
+        "span": "allows you to run a binary search through the commit"
+      }
+    ]
   },
   {
-    "id": "q10",
-    "question": "What markers does Git insert into a file to show the start, break point, and end of a merge conflict?",
-    "expected_chunk_id": "Git Best Practices Guide.pdf_52_0",
-    "expected_source": "Git Best Practices Guide.pdf"
+    "id": "s11",
+    "slice": "standard",
+    "question": "What error message does Git show when the index file is corrupt?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_56_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_56_0",
+        "span": "fatal: index file corrupt"
+      }
+    ]
   },
   {
-    "id": "q11",
-    "question": "What Git command shows the commit history of a repository?",
-    "expected_chunk_id": "Git Internals - PeepCode.pdf_63_0",
-    "expected_source": "Git Internals - PeepCode.pdf"
+    "id": "s12",
+    "slice": "standard",
+    "question": "Which command can remove the git-svn-id references from commit messages?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_60_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_60_0",
+        "span": "If you want to remove these references, you can use the git filter-"
+      }
+    ]
   },
   {
-    "id": "q12",
-    "question": "What command creates a patch file comparing the master and experiment branches?",
-    "expected_chunk_id": "Git Internals - PeepCode.pdf_75_0",
-    "expected_source": "Git Internals - PeepCode.pdf"
+    "id": "s13",
+    "slice": "standard",
+    "question": "What does the -s option mean when cloning a Subversion repository with git svn?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_63_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_63_0",
+        "span": "The -s option stands for standard layout"
+      }
+    ]
   },
   {
-    "id": "q13",
-    "question": "What does a plain 'git rebase' with no arguments actually expand to when tracking origin/master?",
-    "expected_chunk_id": "Git Pocket Guide - A Working Introduction.pdf_170_0",
-    "expected_source": "Git Pocket Guide - A Working Introduction.pdf"
+    "id": "s14",
+    "slice": "standard",
+    "question": "What must you run every time you want to update a submodule?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_66_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_66_0",
+        "span": "execute git submodule update every time you want to update"
+      }
+    ]
   },
   {
-    "id": "q14",
-    "question": "Which Python-based GUI tool for Linux provides pull, push, commit functions plus a diff viewer?",
-    "expected_chunk_id": "Git Best Practices Guide.pdf_87_0",
-    "expected_source": "Git Best Practices Guide.pdf"
+    "id": "s15",
+    "slice": "standard",
+    "question": "What does running git format-patch master generate?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_69_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_69_0",
+        "span": "to generate patches for each commit in the current branch that are"
+      }
+    ]
   },
   {
-    "id": "q15",
-    "question": "In the integration-manager workflow, what does a developer do after making changes on their public fork?",
-    "expected_chunk_id": "Git Internals - PeepCode.pdf_104_0",
-    "expected_source": "Git Internals - PeepCode.pdf"
+    "id": "s16",
+    "slice": "standard",
+    "question": "What must you do to a hook file so that it runs?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_75_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_75_0",
+        "span": "file executable, otherwise it won't run"
+      }
+    ]
+  },
+  {
+    "id": "s17",
+    "slice": "standard",
+    "question": "Who published the Git flow article and in what year?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_79_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_79_0",
+        "span": "In 2010, a Dutch iOS developer, Vincent Driessen, published the article Git flow."
+      }
+    ]
+  },
+  {
+    "id": "s18",
+    "slice": "standard",
+    "question": "What are hotfix branches used for?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_82_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_82_0",
+        "span": "a critical bug on production."
+      }
+    ]
+  },
+  {
+    "id": "s19",
+    "slice": "standard",
+    "question": "In the Branch Per Feature strategy, where do all feature branches start from?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_85_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_85_0",
+        "span": "All feature branches start from master (from the last release)."
+      }
+    ]
+  },
+  {
+    "id": "s20",
+    "slice": "standard",
+    "question": "Which proprietary SCM did the Linux kernel team use starting in 2002?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_8_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_8_0",
+        "span": "proprietary BitKeeper SCM in 2002"
+      }
+    ]
+  },
+  {
+    "id": "s21",
+    "slice": "standard",
+    "question": "What is Git optimized for when it comes to non-linear development?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_12_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_12_0",
+        "span": "Git is optimized for cheap and efficient branching and merging."
+      }
+    ]
+  },
+  {
+    "id": "s22",
+    "slice": "standard",
+    "question": "Are file names stored in Git blobs?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_15_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_15_0",
+        "span": "The names and modes of the files are not stored with the blob,"
+      }
+    ]
+  },
+  {
+    "id": "s23",
+    "slice": "standard",
+    "question": "What kind of graph is Git's object data?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_22_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_22_0",
+        "span": "the Git object data is a directed acyclic"
+      }
+    ]
+  },
+  {
+    "id": "s24",
+    "slice": "standard",
+    "question": "What does rebase literally produce from your work?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_36_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_36_0",
+        "span": "Rebase will literally produce a series of patch files of your work and"
+      }
+    ]
+  },
+  {
+    "id": "s25",
+    "slice": "standard",
+    "question": "What does Git try to execute after you run a commit, if it has executable permissions?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_48_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_48_0",
+        "span": "Git will try to execute the post-commit script"
+      }
+    ]
+  },
+  {
+    "id": "s26",
+    "slice": "standard",
+    "question": "Which version control system was used internally before the switch to Git for source code?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_51_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_51_0",
+        "span": "but using Perforce for version control internally."
+      }
+    ]
+  },
+  {
+    "id": "s27",
+    "slice": "standard",
+    "question": "What happens if you leave out the global option when running git config?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_55_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_55_0",
+        "span": "file in that repository, which will overwrite your global values."
+      }
+    ]
+  },
+  {
+    "id": "s28",
+    "slice": "standard",
+    "question": "What does running git diff with no arguments show?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_73_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_73_0",
+        "span": "ferences between your current working directory and your index, that"
+      }
+    ]
+  },
+  {
+    "id": "s29",
+    "slice": "standard",
+    "question": "Which flag do you pass to git checkout to create a new branch?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_76_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_76_0",
+        "span": "$ git checkout -b newfunc"
+      }
+    ]
+  },
+  {
+    "id": "s30",
+    "slice": "standard",
+    "question": "During a rebase with conflicts, how do you stop and restore the original branch?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_82_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_82_0",
+        "span": "To restore the original branch and stop rebasing run"
+      }
+    ]
+  },
+  {
+    "id": "s31",
+    "slice": "standard",
+    "question": "How do you verify a signed tag?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_91_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_91_0",
+        "span": "you or others can later verify that signed tag"
+      }
+    ]
+  },
+  {
+    "id": "s32",
+    "slice": "standard",
+    "question": "How can you preview what git prune will remove before running it?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_94_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_94_0",
+        "span": "first to see what it will do)"
+      }
+    ]
+  },
+  {
+    "id": "s33",
+    "slice": "standard",
+    "question": "What does git fetch download from the server?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_97_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_97_0",
+        "span": "grab all of the objects and references that have been added"
+      }
+    ]
+  },
+  {
+    "id": "s34",
+    "slice": "standard",
+    "question": "Does removing a remote delete the objects that were fetched from it?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_101_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_101_0",
+        "span": "not remove any of the git objects, so if you decide to add it again"
+      }
+    ]
+  },
+  {
+    "id": "s35",
+    "slice": "standard",
+    "question": "Why does Git over HTTP keep separate files listing refs and pack files?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_107_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_107_0",
+        "span": "cannot reliably list contents of a directory over HTTP"
+      }
+    ]
+  },
+  {
+    "id": "s36",
+    "slice": "standard",
+    "question": "What does git archive create?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_117_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_117_0",
+        "span": "Creates a tar or zip file of the contents of a single tree from your"
+      }
+    ]
+  },
+  {
+    "id": "s37",
+    "slice": "standard",
+    "question": "Why should you quote patterns like *.c when passing them to git log?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_15_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_15_0",
+        "span": "The latter is unpredictable, as the shell will try to expand *.c in"
+      }
+    ]
+  },
+  {
+    "id": "s38",
+    "slice": "standard",
+    "question": "Which commit in the example commit graph has no parents?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_21_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_21_0",
+        "span": "Commit A has no parents"
+      }
+    ]
+  },
+  {
+    "id": "s39",
+    "slice": "standard",
+    "question": "Does deleting a branch delete its commits?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_39_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_39_0",
+        "span": "deleting a branch does not delete any commits."
+      }
+    ]
+  },
+  {
+    "id": "s40",
+    "slice": "standard",
+    "question": "Which scope does git config imply when run inside a repository?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_52_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_52_0",
+        "span": "a Git repository, it implies --local, and it will change the"
+      }
+    ]
+  },
+  {
+    "id": "s41",
+    "slice": "standard",
+    "question": "What role does a bare repository usually play?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_58_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_58_0",
+        "span": "serves as a point of coordination for a centralized workflow"
+      }
+    ]
+  },
+  {
+    "id": "s42",
+    "slice": "standard",
+    "question": "What does running git reset with no arguments do to the index?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_70_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_70_0",
+        "span": "This resets the index to match the current commit"
+      }
+    ]
+  },
+  {
+    "id": "s43",
+    "slice": "standard",
+    "question": "In an interactive rebase, in what order are the commits listed?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_83_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_83_0",
+        "span": "the order here is that in which the commits were made"
+      }
+    ]
+  },
+  {
+    "id": "s44",
+    "slice": "standard",
+    "question": "What does git checkout do first when switching to the commander branch?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_91_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_91_0",
+        "span": "Change the HEAD symref to point to the commander"
+      }
+    ]
+  },
+  {
+    "id": "s45",
+    "slice": "standard",
+    "question": "What directory name does git clone derive from a source named foo.git?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_98_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_98_0",
+        "span": "foo, but foo.git and bar/foo also become foo."
+      }
+    ]
+  },
+  {
+    "id": "s46",
+    "slice": "standard",
+    "question": "What is the diffstat shown after a merge?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_115_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_115_0",
+        "span": "it is a summary of the changes made by this commit."
+      }
+    ]
+  },
+  {
+    "id": "s47",
+    "slice": "standard",
+    "question": "How do you discard all changes from one side of a merge conflict?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_121_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_121_0",
+        "span": "use git checkout --{ours,theirs} file to update"
+      }
+    ]
+  },
+  {
+    "id": "s48",
+    "slice": "standard",
+    "question": "What exit code should a custom merge tool return when the user is happy with the merge?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_127_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_127_0",
+        "span": "The tool should exit with a code of zero"
+      }
+    ]
+  },
+  {
+    "id": "s49",
+    "slice": "standard",
+    "question": "What does the full decoration style show in git log output?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_153_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_153_0",
+        "span": "full uses the full ref name"
+      }
+    ]
+  },
+  {
+    "id": "s50",
+    "slice": "standard",
+    "question": "Does git log --reverse affect which commits are selected?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_165_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_165_0",
+        "span": "The --reverse option does not affect the selection of com"
+      }
+    ]
+  },
+  {
+    "id": "s53",
+    "slice": "standard",
+    "question": "How do you make Git cache your password in memory?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_196_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_196_0",
+        "span": "$ git config --global credential.helper cache"
+      }
+    ]
+  },
+  {
+    "id": "s54",
+    "slice": "standard",
+    "question": "What Git feature lets you keep another repository as a tracked object in a subdirectory?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_216_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_216_0",
+        "span": "you to maintain another Git repository as a tracked object within"
+      }
+    ]
+  },
+  {
+    "id": "s55",
+    "slice": "standard",
+    "question": "Why were hash functions like MD5 deprecated?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_33_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_33_0",
+        "span": "other hash functions such as MD5"
+      }
+    ]
+  },
+  {
+    "id": "p01",
+    "slice": "paraphrased",
+    "question": "My upload to the shared server was refused; what step did I probably skip beforehand?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_54_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_54_0",
+        "span": "execute git pull before git push"
+      }
+    ]
+  },
+  {
+    "id": "p02",
+    "slice": "paraphrased",
+    "question": "A brand-new file in a fresh project hasn't been picked up by version control yet. What condition is it in?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_21_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_21_0",
+        "span": "it will be in the untracked state"
+      }
+    ]
+  },
+  {
+    "id": "p03",
+    "slice": "paraphrased",
+    "question": "When getting rid of an embedded sub-project, which file do I edit first?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_66_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_66_0",
+        "span": "1. Delete the lines of the submodule from the .gitmodules file."
+      }
+    ]
+  },
+  {
+    "id": "p04",
+    "slice": "paraphrased",
+    "question": "From which release onward can a dependency be embedded with the alternative to modules?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_67_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_67_0",
+        "span": "Git subtree is available from Version 1.7.11 (May 2012) of Git."
+      }
+    ]
+  },
+  {
+    "id": "p05",
+    "slice": "paraphrased",
+    "question": "Should the branches developers make for new functionality be shared on the central server?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_80_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_80_0",
+        "span": "Feature branches only exist in local developer repositories; do not push them on the"
+      }
+    ]
+  },
+  {
+    "id": "p06",
+    "slice": "paraphrased",
+    "question": "When shipping a small fix between two big versions, what is the temporary line of work called?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_81_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_81_0",
+        "span": "It's named the version number of the project."
+      }
+    ]
+  },
+  {
+    "id": "p07",
+    "slice": "paraphrased",
+    "question": "How can I refer to what my main line of development looked like the day before?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_42_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_42_0",
+        "span": "This example would refer to the value of that branch yesterday."
+      }
+    ]
+  },
+  {
+    "id": "p08",
+    "slice": "paraphrased",
+    "question": "Why might an extra copy of each file be left behind after running a conflict-resolution helper program?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_126_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_126_0",
+        "span": "git mergetool leaves a backup foo.orig for each file foo it"
+      }
+    ]
+  },
+  {
+    "id": "p09",
+    "slice": "paraphrased",
+    "question": "What two components make up what a repository holds?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_45_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_45_0",
+        "span": "repository consists of two things: an object store and a set of refs"
+      }
+    ]
+  },
+  {
+    "id": "p10",
+    "slice": "paraphrased",
+    "question": "If I throw away the newest snapshot on my line of work, does it stay in the database forever?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_77_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_77_0",
+        "span": "Git will delete it from the object database as part of periodic"
+      }
+    ]
+  },
+  {
+    "id": "p12",
+    "slice": "paraphrased",
+    "question": "In the notation master:foo/bar, is the path interpreted relative to the directory I'm standing in?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_141_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_141_0",
+        "span": "master:foo/bar, however, it is absolute in the sense that it"
+      }
+    ]
+  },
+  {
+    "id": "p13",
+    "slice": "paraphrased",
+    "question": "Which tool groups the history by person and lists the subjects of their changes?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_159_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_159_0",
+        "span": "git shortlog, which summarizes history using the commit sub"
+      }
+    ]
+  },
+  {
+    "id": "p14",
+    "slice": "paraphrased",
+    "question": "What marks an emailed change so it stands out among ordinary messages?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_189_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_189_0",
+        "span": "The [PATCH] prefix in the subject is not part of the"
+      }
+    ]
+  },
+  {
+    "id": "p15",
+    "slice": "paraphrased",
+    "question": "How can my terminal suggest names of lines of work when I press a key mid-command?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_222_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_222_0",
+        "span": "Git comes with a completion package for bash and zsh, installed"
+      }
+    ]
+  },
+  {
+    "id": "p16",
+    "slice": "paraphrased",
+    "question": "What is the customary name for the primary line of development?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_30_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_30_0",
+        "span": "which is by convention called master"
+      }
+    ]
+  },
+  {
+    "id": "p17",
+    "slice": "paraphrased",
+    "question": "How can I find out what kind of thing a hash refers to when I'm unsure?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_67_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_67_0",
+        "span": "let you know what type of object a SHA-1 is"
+      }
+    ]
+  },
+  {
+    "id": "p18",
+    "slice": "paraphrased",
+    "question": "Which command puts aside unfinished work that isn't ready to be recorded yet?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_114_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_114_0",
+        "span": "Temporarily saves changes that you"
+      }
+    ]
+  },
+  {
+    "id": "p19",
+    "slice": "paraphrased",
+    "question": "In projects with many public copies, who brings contributors' work into the official copy?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_104_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_104_0",
+        "span": "who adds them as a remote if they haven"
+      }
+    ]
+  },
+  {
+    "id": "p20",
+    "slice": "paraphrased",
+    "question": "Who originally built the tool this guide covers?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_14_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_14_0",
+        "span": "Git is a decentralized versioning system that was created by Linus Torvalds (also the"
+      }
+    ]
+  },
+  {
+    "id": "k01",
+    "slice": "keyword",
+    "question": "GIT_INDEX_FILE",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_72_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_72_0",
+        "span": "GIT_INDEX_FILE is set to '.git/index'"
+      }
+    ]
+  },
+  {
+    "id": "k02",
+    "slice": "keyword",
+    "question": "branch.autosetuprebase",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_109_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_109_0",
+        "span": "branch.autosetuprebase controls"
+      }
+    ]
+  },
+  {
+    "id": "k03",
+    "slice": "keyword",
+    "question": "mergetool.keepBackup",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_126_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_126_0",
+        "span": "running the merge tool. Y ou can set mergetool.keepBackup"
+      }
+    ]
+  },
+  {
+    "id": "k04",
+    "slice": "keyword",
+    "question": "16d26b16 v1.7.12",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_134_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_134_0",
+        "span": "g16d26b16 refers to commit 16d26b16, which is 146 commits"
+      }
+    ]
+  },
+  {
+    "id": "k05",
+    "slice": "keyword",
+    "question": "a11bef06a3f659402fe7563abf99ad00de2209e6",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_64_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_64_0",
+        "span": "commit a11bef06a3f659402fe7563abf99ad00de2209e6"
+      }
+    ]
+  },
+  {
+    "id": "k06",
+    "slice": "keyword",
+    "question": "dae86e1950b1277e545cee180551750029cfe735",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_41_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_41_0",
+        "span": "dae86e1950b1277e545cee180551750029cfe735"
+      }
+    ]
+  },
+  {
+    "id": "k07",
+    "slice": "keyword",
+    "question": "core.bare = yes",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_58_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_58_0",
+        "span": "principally core.bare = yes"
+      }
+    ]
+  },
+  {
+    "id": "k08",
+    "slice": "keyword",
+    "question": "git-completion.bash",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_222_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_222_0",
+        "span": "gitcomp=/usr/share/git-core/git-completion.bash"
+      }
+    ]
+  },
+  {
+    "id": "k09",
+    "slice": "keyword",
+    "question": "--files-without-matches",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_204_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_204_0",
+        "span": "--files-without-matches (-L)"
+      }
+    ]
+  },
+  {
+    "id": "k10",
+    "slice": "keyword",
+    "question": "user.signingkey",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_210_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_210_0",
+        "span": "or the value of user.signingkey"
+      }
+    ]
+  },
+  {
+    "id": "k12",
+    "slice": "keyword",
+    "question": "stash@{1}",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_88_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_88_0",
+        "span": "$ git stash apply stash@{1}"
+      }
+    ]
+  },
+  {
+    "id": "k13",
+    "slice": "keyword",
+    "question": "git prune -n",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_94_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_94_0",
+        "span": "$ git prune -n"
+      }
+    ]
+  },
+  {
+    "id": "k14",
+    "slice": "keyword",
+    "question": ".git/info/refs",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_107_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_107_0",
+        "span": "branches into one file (.git/info/refs)"
+      }
+    ]
+  },
+  {
+    "id": "k15",
+    "slice": "keyword",
+    "question": "rev^0",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_135_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_135_0",
+        "span": "rev^0 = rev if rev is a commit."
+      }
+    ]
+  },
+  {
+    "id": "k16",
+    "slice": "keyword",
+    "question": "GIT_REFLOG_ACTION",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_72_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_72_0",
+        "span": "GIT_REFLOG_ACTION (the command that trigged the hook,"
+      }
+    ]
+  },
+  {
+    "id": "k17",
+    "slice": "keyword",
+    "question": "git bisect run",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_53_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_53_0",
+        "span": "git bisect run ./check_file.sh index.h"
+      }
+    ]
+  },
+  {
+    "id": "k18",
+    "slice": "keyword",
+    "question": "git blame",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_47_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_47_0",
+        "span": "git blameindex.php"
+      }
+    ]
+  },
+  {
+    "id": "k19",
+    "slice": "keyword",
+    "question": "main.c.BASE.62981.c",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_126_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_126_0",
+        "span": "main.c.BASE.62981.c"
+      }
+    ]
+  },
+  {
+    "id": "k20",
+    "slice": "keyword",
+    "question": "HEAD@{2} rebase",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_171_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_171_0",
+        "span": "6f554c9a HEAD@{2}: rebase: 2"
+      }
+    ]
+  },
+  {
+    "id": "m01",
+    "slice": "multi_chunk",
+    "question": "What is the full list of places Git searches, in order, when resolving a short ref name like foo?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_134_0",
+      "Git Pocket Guide - A Working Introduction.pdf_135_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_134_0",
+        "span": "4. refs/heads/foo: The namespace for local branches"
+      },
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_135_0",
+        "span": "6. refs/remotes/foo/HEAD: The default branch of the remote"
+      }
+    ]
+  },
+  {
+    "id": "m02",
+    "slice": "multi_chunk",
+    "question": "What shorthand forms (treeish) can be used to refer to a commit?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_41_0",
+      "Git Internals - PeepCode.pdf_42_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_41_0",
+        "span": "Git is smart enough to figure out a"
+      },
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_42_0",
+        "span": "This indicates the 5th prior value of the master branch."
+      }
+    ]
+  },
+  {
+    "id": "m04",
+    "slice": "multi_chunk",
+    "question": "In Git flow, how are feature branches merged back and how is a release branch created?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_80_0",
+      "Git Best Practices Guide.pdf_81_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_80_0",
+        "span": "Erik@Server:~/myproject$ git merge --no-ff featureBranch"
+      },
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_81_0",
+        "span": "Erik@Server:~/myproject$ git checkout -b release-1.1 dev"
+      }
+    ]
+  },
+  {
+    "id": "m05",
+    "slice": "multi_chunk",
+    "question": "What problems do submodules have, and how do you add a subproject as a subtree instead?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_66_0",
+      "Git Best Practices Guide.pdf_67_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_66_0",
+        "span": "The second problem is that Git doesn't really handle merging into a submodule."
+      },
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_67_0",
+        "span": "Erik@server:~$ git subtree add --prefix fpdf fpdf_remote master --squash"
+      }
+    ]
+  },
+  {
+    "id": "m06",
+    "slice": "multi_chunk",
+    "question": "How does git bisect search the history, and how did the algorithm narrow it down in the book's example?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_53_0",
+      "Git Best Practices Guide.pdf_54_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_53_0",
+        "span": "Now, the bisecting loop begins and Git will check for an alternative commit."
+      },
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_54_0",
+        "span": "you will see how the algorithm found the good commit in"
+      }
+    ]
+  },
+  {
+    "id": "m07",
+    "slice": "multi_chunk",
+    "question": "What states can a file go through in Git, and how do you start tracking a new file?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Best Practices Guide.pdf_20_0",
+      "Git Best Practices Guide.pdf_21_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_20_0",
+        "span": "A file will go through the following states, and the Git command line will take the"
+      },
+      {
+        "chunk_id": "Git Best Practices Guide.pdf_21_0",
+        "span": "To track a file, you have to execute this command line:"
+      }
+    ]
+  },
+  {
+    "id": "m08",
+    "slice": "multi_chunk",
+    "question": "How does git mergetool work, and what versions of the file does a custom merge tool receive?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_126_0",
+      "Git Pocket Guide - A Working Introduction.pdf_127_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_126_0",
+        "span": "The -y switch to git mergetool tells it to run the tool on"
+      },
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_127_0",
+        "span": "The version from the merge base (common ancestor)"
+      }
+    ]
+  },
+  {
+    "id": "m09",
+    "slice": "multi_chunk",
+    "question": "According to the commands overview, what do git config, git stash and git archive do?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_111_0",
+      "Git Internals - PeepCode.pdf_114_0",
+      "Git Internals - PeepCode.pdf_117_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_111_0",
+        "span": "Sets configuration values for things like your user name, email, and"
+      },
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_114_0",
+        "span": "ately for later. Can re-apply the saved changes at any time."
+      },
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_117_0",
+        "span": "Creates a tar or zip file of the contents of a single tree from your"
+      }
+    ]
+  },
+  {
+    "id": "m10",
+    "slice": "multi_chunk",
+    "question": "What does it mean for a commit to have one parent versus more than one parent?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_21_0",
+      "Git Pocket Guide - A Working Introduction.pdf_27_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_21_0",
+        "span": "Most commits have a single parent, indicat"
+      },
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_27_0",
+        "span": "commit has more than one parent, this indicates a"
+      }
+    ]
+  },
+  {
+    "id": "m11",
+    "slice": "multi_chunk",
+    "question": "How do fetching from a remote and removing a remote affect remote branches?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Internals - PeepCode.pdf_97_0",
+      "Git Internals - PeepCode.pdf_101_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_97_0",
+        "span": "After we fetch, they will be different."
+      },
+      {
+        "chunk_id": "Git Internals - PeepCode.pdf_101_0",
+        "span": "lines that contain the URL in your .git/config file and the references"
+      }
+    ]
+  },
+  {
+    "id": "m12",
+    "slice": "multi_chunk",
+    "question": "How do you put changes into the index before committing, and how do you undo that staging?",
+    "answerable": true,
+    "expected_chunk_ids": [
+      "Git Pocket Guide - A Working Introduction.pdf_65_0",
+      "Git Pocket Guide - A Working Introduction.pdf_70_0"
+    ],
+    "answer_spans": [
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_65_0",
+        "span": "So before committing, you add to the index those"
+      },
+      {
+        "chunk_id": "Git Pocket Guide - A Working Introduction.pdf_70_0",
+        "span": "This resets the index to match the current commit"
+      }
+    ]
+  },
+  {
+    "id": "u01",
+    "slice": "unanswerable",
+    "question": "How do I configure Git LFS to track large video files?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "LFS",
+      "large file storage"
+    ]
+  },
+  {
+    "id": "u02",
+    "slice": "unanswerable",
+    "question": "What does git sparse-checkout do and how do I enable cone mode?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "sparse-checkout",
+      "sparse checkout",
+      "cone mode"
+    ]
+  },
+  {
+    "id": "u03",
+    "slice": "unanswerable",
+    "question": "How do I convert a repository from SHA-1 to the SHA-256 object format?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "SHA-256",
+      "sha256",
+      "objectformat"
+    ]
+  },
+  {
+    "id": "u04",
+    "slice": "unanswerable",
+    "question": "How do I set up a GitHub Actions workflow that runs tests on every pull request?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "GitHub Actions",
+      "workflow_dispatch"
+    ]
+  },
+  {
+    "id": "u06",
+    "slice": "unanswerable",
+    "question": "How do I change init.defaultBranch so new repositories start on main?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "defaultBranch"
+    ]
+  },
+  {
+    "id": "u07",
+    "slice": "unanswerable",
+    "question": "How do I sign commits with an SSH key by setting gpg.format to ssh?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "gpg.format",
+      "allowedSignersFile"
+    ]
+  },
+  {
+    "id": "u08",
+    "slice": "unanswerable",
+    "question": "How do I enable the fsmonitor daemon to speed up git status in a huge repository?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "fsmonitor"
+    ]
+  },
+  {
+    "id": "u09",
+    "slice": "unanswerable",
+    "question": "What tasks does git maintenance start schedule in the background?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "git maintenance"
+    ]
+  },
+  {
+    "id": "u10",
+    "slice": "unanswerable",
+    "question": "How do I make a partial clone with --filter=blob:none?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "blob:none",
+      "partial clone"
+    ]
+  },
+  {
+    "id": "u11",
+    "slice": "unanswerable",
+    "question": "How do I use git range-diff to compare two versions of a patch series?",
+    "answerable": false,
+    "expected_chunk_ids": [],
+    "answer_spans": [],
+    "absent_terms": [
+      "range-diff"
+    ],
+    "note": "added before any retrieval run to replace u05, which failed validation"
   }
 ]
