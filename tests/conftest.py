@@ -118,6 +118,7 @@ def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qdrant: QdrantClien
     monkeypatch.setattr(config, "REDIS_URL", "")
     monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_MINUTE", 100)
     monkeypatch.setattr(config, "LLM_PER_KEY_MAX_CALLS_PER_MINUTE", 100)
+    monkeypatch.setattr(config, "LLM_GLOBAL_MAX_CALLS_PER_DAY", 0)
     monkeypatch.setattr(config, "MAX_UPLOAD_SIZE_BYTES", 1024 * 1024)
     monkeypatch.setattr(config, "MAX_QUESTION_LENGTH", 200)
     monkeypatch.setattr(config, "MAX_TOP_K", 20)

@@ -151,7 +151,19 @@ Go to repo → *Settings* → *Environments* → **New environment** `production
 
 ### 3.5 Gemini limits
 
-`~/app/.env` starts with conservative caps: 8 calls per minute in total, 4 per API key and 200 per day. Compare them with the limits AI Studio shows for your model, then run `redeploy` (section 6). The daily counter is kept in memory and resets when the app restarts, so Gemini's own quota remains the real limit. The cap is there to turn quota exhaustion into a clear 429 for users.
+The app caps its own outbound Gemini calls, so users get a clear 429 before the key hits Google's quota. The defaults are sized for a free-tier key:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LLM_GLOBAL_MAX_CALLS_PER_MINUTE` | `8` | Calls per rolling minute, all users together |
+| `LLM_PER_KEY_MAX_CALLS_PER_MINUTE` | `4` | Calls per rolling minute for one API key, so one user can't take the whole budget |
+| `LLM_GLOBAL_MAX_CALLS_PER_DAY` | `200` | Calls per rolling 24 hours, all users together |
+
+- **Where they come from.** `bootstrap.sh` writes these three lines into a new `~/app/.env`. If a line is missing or empty, `docker-compose.prod.yml` falls back to the same values, and so does the app itself (`src/config.py`). A missing setting can never mean "no cap". `0` disables a cap, but only when you set it explicitly.
+- **What counts.** Every HTTP attempt to Gemini counts, including retries and the fallback model, so one `/ask` can use more than one call when Gemini is struggling.
+- **Changing them.** Compare them with the limits AI Studio shows for your model (*Rate limits*) and keep each one at or below the quota. Edit `~/app/.env`, then run `redeploy` (section 6).
+- **Limits of the daily cap.** It is counted in memory and resets when the API container restarts (no Redis in this setup). Gemini's own quota remains the hard limit. With a key from a project without billing, going over it fails instead of costing money.
+- **VMs bootstrapped earlier.** Check with `grep LLM_ ~/app/.env`. A missing line already gets the default, so nothing is needed unless you want different values.
 
 ### 3.6 Optional: let the workflow start and stop the VM (Azure OIDC)
 

@@ -253,10 +253,10 @@ Key parameters can be configured via environment variables or `.env`:
 | `DB_AUTO_MIGRATE` | `true` | Run `alembic upgrade head` on startup |
 | `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | `60` / `60` | Per-key request limit |
 | `REDIS_URL` | *(empty)* | Optional: share rate-limit state across workers |
-| `LLM_GLOBAL_MAX_CALLS_PER_MINUTE` / `LLM_PER_KEY_MAX_CALLS_PER_MINUTE` | `10` / `5` | Caps on outbound Gemini calls (retries included) so one user can't exhaust the shared quota; `0` disables |
+| `LLM_GLOBAL_MAX_CALLS_PER_MINUTE` / `LLM_PER_KEY_MAX_CALLS_PER_MINUTE` | `8` / `4` | Caps on outbound Gemini calls (retries included) so one user can't exhaust the shared quota; `0` disables |
 | `FRONTEND_SECRET_KEY` | *(required in production)* | Frontend: encrypts and signs the session cookie that holds the user's API key (>= 32 chars) |
 | `FRONTEND_SESSION_HOURS` / `FRONTEND_COOKIE_SECURE` | `12` / `true` | Frontend: sign-in lifetime; Secure cookie flag |
-| `LLM_GLOBAL_MAX_CALLS_PER_DAY` | `0` (off) | Rolling 24 h cap on all Gemini calls, to stay under a free-tier daily quota (in-memory: resets on restart unless `REDIS_URL` is set) |
+| `LLM_GLOBAL_MAX_CALLS_PER_DAY` | `200` | Rolling 24 h cap on all Gemini calls, to stay under a free-tier daily quota (in-memory: resets on restart unless `REDIS_URL` is set) |
 | `MAX_UPLOAD_SIZE_BYTES` / `MAX_QUESTION_LENGTH` / `MAX_TOP_K` | `20971520` / `1000` / `20` | Input validation limits |
 | `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | Dense embedding model |
 | `CHUNK_SIZE_TOKENS` | `400` | Token length per document chunk |
