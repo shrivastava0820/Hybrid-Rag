@@ -1,0 +1,86 @@
+# Flask UI (gunicorn). Stateless; users sign in with their own API key.
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  labels:
+    app.kubernetes.io/name: frontend
+spec:
+  selector:
+    app.kubernetes.io/name: frontend
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  labels:
+    app.kubernetes.io/name: frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: frontend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: frontend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: frontend
+          image: hybrid-rag-frontend:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5000
+          # Only the keys the UI needs: the Gemini key etc. stay out of this pod.
+          env:
+            - name: BACKEND_URL
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: BACKEND_URL}
+            - name: APP_ENV
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: APP_ENV}
+            - name: FRONTEND_COOKIE_SECURE
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: FRONTEND_COOKIE_SECURE}
+            - name: FRONTEND_DEBUG
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: FRONTEND_DEBUG}
+            - name: FRONTEND_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: hybrid-rag-env, key: FRONTEND_SECRET_KEY}
+          volumeMounts:
+            - name: tmp # gunicorn worker heartbeat files
+              mountPath: /tmp
+          # The UI's own /health (process is up); it does not call the backend,
+          # so a backend outage doesn't restart the UI.
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+      volumes:
+        - name: tmp
+          emptyDir: {}

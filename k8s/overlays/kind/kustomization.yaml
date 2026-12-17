@@ -1,0 +1,24 @@
+# Local kind cluster with the offline mock LLM: no Gemini key, no outbound
+# calls. The app refuses LLM_PROVIDER=mock when APP_ENV=production, so this
+# overlay switches APP_ENV to development. Plain-http port-forward, so the
+# session cookie is not marked Secure.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: hybrid-rag-config
+    patch: |-
+      - op: replace
+        path: /data/APP_ENV
+        value: development
+      - op: replace
+        path: /data/LLM_PROVIDER
+        value: mock
+      - op: replace
+        path: /data/FRONTEND_COOKIE_SECURE
+        value: "false"

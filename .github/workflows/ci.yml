@@ -105,6 +105,36 @@ jobs:
             eval/eval_results.json
             eval/eval_results.md
 
+  k8s:
+    name: k8s manifests (kubeconform)
+    runs-on: ubuntu-latest
+    env:
+      KUBECONFORM_VERSION: v0.8.0
+      KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+      # Match kind's default node image (docs/K8S.md).
+      K8S_VERSION: 1.36.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kubeconform (pinned, checksum-verified)
+        run: |
+          curl -fsSLo /tmp/kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  /tmp/kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
+          kubeconform -v
+      # Render each kustomization (kubectl's built-in kustomize, preinstalled on
+      # the runner) and validate the output against the Kubernetes schemas.
+      # The Secret hybrid-rag-env is created from .env at deploy time, so it is
+      # not part of the rendered output.
+      - name: Validate k8s/base and k8s/overlays/kind
+        run: |
+          for dir in k8s/base k8s/overlays/kind; do
+            echo "::group::$dir"
+            kubectl kustomize "$dir" | kubeconform -strict -summary -output text \
+              -kubernetes-version "$K8S_VERSION" -
+            echo "::endgroup::"
+          done
+
   docker:
     name: docker build (amd64, no push)
     needs: test

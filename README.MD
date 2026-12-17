@@ -301,12 +301,15 @@ Results are written to `eval/eval_results.json` and `eval/eval_results.md`. CI f
 2. **pytest + coverage**: fails below 85% coverage of `main.py` and `src/`.
 3. **retrieval eval**: runs in parallel with the tests; no LLM and no secrets.
 4. **docker build**: builds the API and frontend images for linux/amd64 (the production VM's architecture) and smoke-tests that the API image imports; nothing is pushed.
+5. **k8s manifests**: renders `k8s/` with kustomize and validates it with kubeconform (`-strict`).
 
 pip downloads, the BGE models and the tiktoken encoding are cached between runs.
 
 ## 🚀 Deployment
 
 Pushing a `v*` tag deploys to one Azure VM (Azure for Students credit), with images on GitHub Container Registry, the VM's `*.cloudapp.azure.com` DNS name, Let's Encrypt TLS, health checks and automatic rollback. If the VM is deallocated, the workflow starts it and deallocates it again afterwards. To save credit, keep the VM deallocated and use `scripts/vm-start.sh` / `scripts/vm-stop.sh`. See [docs/DEPLOY.md](docs/DEPLOY.md) for setup and the cost breakdown.
+
+Kubernetes manifests (Postgres and Qdrant as StatefulSets with PVCs, probes, resource limits) live in `k8s/` for **local kind clusters only**; Azure stays on Docker Compose because AKS would exceed the credit. See [docs/K8S.md](docs/K8S.md).
 
 ---
 

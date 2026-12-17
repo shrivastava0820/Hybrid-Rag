@@ -1,0 +1,170 @@
+# FastAPI backend. Exactly one replica: the BM25 index and the models live in
+# process memory, and uploads sit on a ReadWriteOnce volume (hence Recreate).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: api-uploads
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001 # makes the uploads volume writable by the app user
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # The app runs `alembic upgrade head` on startup; wait for Postgres
+        # instead of crash-looping until it is up.
+        - name: wait-for-postgres
+          image: hybrid-rag-api:local
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -c
+            - |
+              import socket, time
+              for attempt in range(120):
+                  try:
+                      socket.create_connection(("postgres", 5432), timeout=2).close()
+                      print("postgres is reachable"); break
+                  except OSError:
+                      time.sleep(2)
+              else:
+                  raise SystemExit("postgres not reachable after 240s")
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+      containers:
+        - name: api
+          image: hybrid-rag-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          # Everything from .env first; explicit `env:` below wins over it.
+          envFrom:
+            - secretRef:
+                name: hybrid-rag-env
+          env:
+            - name: APP_ENV
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: APP_ENV}
+            - name: LOG_LEVEL
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: LOG_LEVEL}
+            - name: LLM_PROVIDER
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: LLM_PROVIDER}
+            - name: QDRANT_URL
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: QDRANT_URL}
+            - name: DB_AUTO_MIGRATE
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: DB_AUTO_MIGRATE}
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: POSTGRES_USER}
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef: {name: hybrid-rag-config, key: POSTGRES_DB}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: hybrid-rag-env, key: POSTGRES_PASSWORD}
+            # Same URL docker compose builds. The password goes into a URL
+            # unescaped, so keep it URL-safe (e.g. secrets.token_hex(24)).
+            - name: DATABASE_URL
+              value: postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)
+            - name: DATA_DIR
+              value: /app/data
+            # torch sizes its thread pool from the node's cores, not the CPU
+            # limit; on kind (16 cores, 2-CPU limit) that throttled ~97% of CFS
+            # periods and a rerank took ~29 s. Match the threads to the limit.
+            - name: OMP_NUM_THREADS
+              valueFrom:
+                resourceFieldRef: {resource: limits.cpu, divisor: "1"}
+            - name: MKL_NUM_THREADS
+              valueFrom:
+                resourceFieldRef: {resource: limits.cpu, divisor: "1"}
+          volumeMounts:
+            - name: uploads
+              mountPath: /app/data
+            - name: tmp
+              mountPath: /tmp
+          # /health returns 503 unless Postgres AND Qdrant answer.
+          # startupProbe: the lifespan runs migrations, rebuilds BM25 and
+          # preloads both models before uvicorn accepts connections (allow 5 min).
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          # readiness: drop out of the Service as soon as a dependency is down.
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # liveness: restart only after ~3 minutes of failures, so a short
+          # Postgres/Qdrant blip doesn't restart the pod (and reload the models).
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          # Measured on compose: ~490 MiB idle, ~1 GiB after the first query
+          # (embedder + reranker loaded); the prod compose caps it at 2 GiB.
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {cpu: "2", memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: api-uploads
+        - name: tmp
+          emptyDir: {}

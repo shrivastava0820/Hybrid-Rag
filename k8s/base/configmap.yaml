@@ -1,0 +1,18 @@
+# Non-secret settings that the manifests own. Anything set here (or in a
+# container's explicit `env:`) overrides the same key in the .env Secret, so
+# a laptop .env with QDRANT_URL=http://localhost:6333 still works in-cluster.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hybrid-rag-config
+data:
+  APP_ENV: production
+  LOG_LEVEL: INFO
+  LLM_PROVIDER: gemini
+  POSTGRES_USER: rag
+  POSTGRES_DB: rag
+  QDRANT_URL: http://qdrant:6333
+  BACKEND_URL: http://api:8000
+  DB_AUTO_MIGRATE: "true"
+  FRONTEND_COOKIE_SECURE: "true"
+  FRONTEND_DEBUG: "false"
